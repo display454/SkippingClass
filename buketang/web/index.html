@@ -3,9 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>不听课 · 课堂录音转复习指导</title>
+<title>不听课 · 复习工作台</title>
 <link rel="stylesheet" href="/static/theme.css">
+<link rel="stylesheet" href="/static/editorial.css">
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/studio.css">
+<link rel="stylesheet" href="/static/desk.css">
+<link rel="stylesheet" href="/static/study-editorial.css">
 <script src="/static/theme.js"></script>
 <script src="/static/security.js"></script>
 <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
@@ -16,7 +20,15 @@
 <body>
 
 <div class="app">
-  <aside class="sidebar">
+  <header class="mobile-bar">
+    <button class="btn btn-line" id="btnMenu" aria-expanded="false" aria-controls="sideNav">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>课堂
+    </button>
+    <strong>不听课</strong>
+    <button class="btn btn-line" id="mobileStudy">今日复习</button>
+  </header>
+  <div class="nav-cover" id="navCover"></div>
+  <aside class="sidebar" id="sideNav" aria-label="课堂导航">
     <header class="side-head">
       <div class="brand">
         <div class="brand-mark">
@@ -27,14 +39,18 @@
         </div>
         <div class="brand-text">
           <h1>不听课</h1>
-          <p>录音与讲义 · 考前复习</p>
+          <p>复习工作台 <span aria-hidden="true">/</span> <span class="brand-edition" lang="en">STUDY DESK</span></p>
         </div>
+        <button class="icon-btn" aria-label="收起课堂导航" id="btnCloseNav">✕</button>
       </div>
-
+      <button class="daily-button" id="btnDaily">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-12 5 2 2 4-4"/></svg>
+        今日复习<span id="dailyCount"></span>
+      </button>
       <div class="side-search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>
-        <input type="text" id="search" placeholder="搜索课堂或考点" autocomplete="off">
-        <kbd>⌘K</kbd>
+        <input type="text" id="search" aria-label="搜索课程、课堂或考点" placeholder="搜索课程、课堂或考点" autocomplete="off">
+        <kbd id="searchKey">Ctrl K</kbd>
       </div>
 
       <div class="side-actions">
@@ -49,7 +65,8 @@
       </div>
     </header>
 
-    <nav class="tree" id="tree"></nav>
+    <div class="tree-caption">课程与课堂<span lang="en" aria-hidden="true">INDEX</span></div>
+    <nav class="tree" id="tree" aria-label="课程与课堂"></nav>
 
     <footer class="side-foot">
       <button class="side-link" id="btnSettings">
@@ -64,28 +81,50 @@
   </aside>
 
   <main class="main">
+    <div class="notice hidden" id="offlineNotice" role="alert"><span>暂时连不上本地服务，已打开的内容仍可查看。确认程序窗口还在运行。</span><button class="notice-act" id="btnRetryConnection">重试</button></div>
 
     <div class="welcome" id="welcome">
       <div class="welcome-inner">
-        <div class="welcome-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H18v14H6.5A1.5 1.5 0 0 0 5 18.5z"/>
-            <path d="M12 8.5v5M9.5 11h5"/>
-          </svg>
+        <div class="folio-ribbon">
+          <span><i aria-hidden="true"></i> 复习工作台</span>
+          <span lang="en" aria-hidden="true">STUDY DESK &nbsp; / &nbsp; NO. 01</span>
         </div>
-        <h2>把一学期的课，压成考前一天能读完的东西</h2>
-        <p>导入这节课的讲义和录音，AI 对照两者，挑出老师真正强调过的考点。<br>
-           一门课可以放多堂课，期末还能合并成一份总复习。</p>
-        <div class="welcome-steps">
-          <div class="step"><span>1</span>新建课程，把同一门课归到一起</div>
-          <div class="step"><span>2</span>每堂课导入讲义 + 录音</div>
-          <div class="step"><span>3</span>生成极限版或详细版</div>
+        <div class="intro-spread">
+          <div class="intro-copy">
+            <p class="desk-kicker"><span lang="en" aria-hidden="true">01</span> 课堂材料与复习</p>
+            <h2>把一堂课，<br>读成自己的笔记。</h2>
+            <p class="intro-lede">把讲义和录音整理成复习指导。先关上答案做一遍，再回到讲义原页和录音原声核对。</p>
+            <div class="intro-actions">
+              <button class="btn btn-solid" id="btnWelcomeNew">新建课堂 <span aria-hidden="true">↗</span></button>
+              <button class="btn btn-line" id="btnTryCards">试做 3 张示例卡</button>
+            </div>
+          </div>
+          <figure class="desk-figure" aria-hidden="true">
+            <svg viewBox="0 0 378 282" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M39 29h300M39 69h300M39 109h300M39 149h300M39 189h300M39 229h300M39 269h300M49 17v252m40-252v252m40-252v252m40-252v252m40-252v252m40-252v252m40-252v252m40-252v252" stroke="var(--ed-rule)" stroke-width="1"/>
+              <path d="M62 83l190-40 34 163-190 40z" fill="var(--ed-rail)" stroke="var(--ed-pine)" stroke-width="1"/>
+              <path d="M113 28h149l33 33v160H113z" fill="var(--ed-sheet)" stroke="var(--ed-pine)" stroke-width="1.3"/>
+              <path d="M262 28v34h33" stroke="var(--ed-pine)" stroke-width="1.3"/>
+              <path d="M132 79h66m-66 13h133m-133 12h115m-115 12h76m-76 63h133m-133 12h112m-112 12h46" stroke="var(--ed-rule-strong)" stroke-width="1.1"/>
+              <path d="M132 56h18v12h-18z" fill="var(--ed-marker)" />
+              <path d="M132 149h18l5-5 4 11 7-21 7 30 8-37 7 42 7-28 7 15 5-11 6 4h45" stroke="var(--ed-pine)" stroke-width="1.4" stroke-linecap="square"/>
+              <path d="M186 225h128v27H186z" fill="var(--ed-pine)"/>
+              <text x="197" y="243" fill="var(--ed-pine-ink)" font-size="11" letter-spacing="2" font-family="monospace">FIELD NOTES</text>
+              <path d="M49 49h-9m4.5-4.5v9M332 191h-9m4.5-4.5v9M303 28h31m0 0v31" stroke="var(--ed-marker)" stroke-width="1.3"/>
+            </svg>
+            <figcaption><span>FIG. 01</span><span>材料 · 笔记 · 自测</span></figcaption>
+          </figure>
         </div>
+        <div class="workflow-label"><span lang="en" aria-hidden="true">INDEX / 01—03</span><span>一堂课的三个步骤</span></div>
+        <ol class="welcome-steps" aria-label="课堂复习流程">
+          <li><b aria-hidden="true">01</b><div><h3>收好材料</h3><p>导入讲义、录音，或只先整理手头的一份。</p></div></li>
+          <li><b aria-hidden="true">02</b><div><h3>读懂考点</h3><p>极限版用来抓重点，详细版用来核对条件和推导。</p></div></li>
+          <li><b aria-hidden="true">03</b><div><h3>合上书自测</h3><p>先独立作答，再翻看答案，把没记住的留到下一轮。</p></div></li>
+        </ol>
         <div class="setup-hint hidden" id="setupHint">
-          <span>还差一步：接上大模型才能生成复习指导。</span>
-          <button class="link-act" id="btnSetup">去设置</button>
+          <span>生成指导需要配置大模型。想先试试？示例和手写卡无需密钥。</span>
+          <button class="link-act" id="btnSetup">配置模型</button>
         </div>
-        <button class="btn btn-solid" id="btnWelcomeNew">新建第一堂课</button>
       </div>
     </div>
 
@@ -99,18 +138,7 @@
           </button>
         </div>
         <div class="doc-meta" id="lessonMeta"></div>
-        <div class="doc-actions">
-          <button class="btn btn-solid" id="btnRun">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5l13 7.5-13 7.5z"/></svg>
-            <span>开始分析</span>
-          </button>
-          <button class="btn btn-line" id="btnTranscribe">仅转录</button>
-          <button class="btn btn-line" id="btnPreprocess">筛选逐字稿</button>
-          <button class="btn btn-line" id="btnExport">重新导出</button>
-          <button class="btn btn-line" id="btnOrder">调整课次</button>
-          <label><input type="checkbox" id="laterMemory"> 允许参考后续课的更正</label>
-          <button class="btn btn-line hidden" id="btnCancel">停止</button>
-        </div>
+        <div class="recall-strip" id="lessonRecall"></div>
       </header>
 
       <div class="notice hidden" id="staleNotice">
@@ -122,50 +150,80 @@
       <div class="run-panel hidden" id="runPanel">
         <div class="run-top">
           <span class="run-stage" id="runStage">准备中</span>
-          <span class="run-pct" id="runPct">0%</span>
+          <span class="run-pct" id="runPct">0%</span><button class="btn btn-line btn-sm hidden" id="btnCancel">停止</button>
         </div>
         <div class="bar"><i id="runBar"></i></div>
         <p class="run-error hidden" id="runError"></p>
       </div>
 
+      <nav class="work-tabs" aria-label="课堂内容">
+        <button data-panel="result" id="tabGuide">复习指导</button>
+        <button data-panel="transcript" id="tabTranscript">逐字稿</button>
+        <button data-panel="materials" id="tabMaterials">课堂材料</button>
+      </nav>
+
+      <section id="materialsPanel" aria-labelledby="materialsHeading">
+      <div class="desk-section-head">
+        <h3 id="materialsHeading">课堂材料</h3>
+        <p>讲义或录音，选手头已有的导入。</p>
+      </div>
       <div class="pairs">
         <section class="panel">
           <div class="panel-head">
-            <h3>讲义<span class="count" id="matCount">0</span></h3>
+            <h4><span class="material-no" aria-hidden="true">01 /</span> 讲义<span class="count" id="matCount">0</span></h4>
             <span class="hint">PDF · PPT · Word · Markdown</span>
           </div>
-          <div class="drop" id="matDrop">
-            <input type="file" id="matInput" multiple accept=".pdf,.ppt,.pptx,.doc,.docx,.md,.txt">
-            <span>点击或拖入文件</span>
+          <div class="drop" id="matDrop" tabindex="0" role="button" aria-label="导入讲义">
+            <input type="file" id="matInput" multiple accept=".pdf,.ppt,.pptx,.doc,.docx,.md,.markdown,.txt">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M5 20h14M12 16V4M7 9l5-5 5 5"/></svg><span>点击或拖入文件</span>
           </div>
           <div class="file-list" id="matList"></div>
         </section>
 
         <section class="panel">
           <div class="panel-head">
-            <h3>录音<span class="count" id="audCount">0</span></h3>
+            <h4><span class="material-no" aria-hidden="true">02 /</span> 录音<span class="count" id="audCount">0</span></h4>
             <span class="hint">MP3 · M4A · WAV</span>
           </div>
-          <div class="drop" id="audDrop">
-            <input type="file" id="audInput" multiple accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,.mp4,.mov,.mkv">
-            <span>点击或拖入录音</span>
+          <div class="drop" id="audDrop" tabindex="0" role="button" aria-label="导入录音">
+            <input type="file" id="audInput" multiple accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,.amr,.wma,.opus,.webm,.mp4,.mov,.mkv">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 12h2m2-3v6m3-10v14m4-16v18m3-12v6m2-3h2"/></svg><span>点击或拖入录音</span>
           </div>
           <div class="file-list" id="audList"></div>
         </section>
       </div>
 
-      <section class="panel formula-panel">
+      <div class="preflight">
+        <h3 id="nextStep">导入讲义或录音</h3>
+        <span id="inputScale"></span><p id="dataRoute"></p><button class="link-act" id="btnPrepare">打开设置</button>
+        <div class="doc-actions">
+          <button class="btn btn-solid" id="btnRun">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5l13 7.5-13 7.5z"/></svg>
+            <span>开始分析</span>
+          </button>
+          <button class="btn btn-line" id="btnTranscribe">仅转录</button>
+          <button class="btn btn-line" id="btnPreprocess">筛选逐字稿</button>
+          <button class="btn btn-line" id="btnExport">重新导出</button>
+
+
+        </div>
+      </div>
+      <details class="panel formula-panel" id="advancedTools">
+        <summary>课次、公式与配图</summary>
+        <div class="more-row"><button class="btn btn-line" id="btnOrder">调整课次</button>
+          <label><input type="checkbox" id="laterMemory"> 允许参考后续课的更正</label></div>
         <label for="formulaPages">需要转写公式的讲义全局页码</label>
-        <input id="formulaPages" placeholder="例如 2,5；每次最多六页">
+        <input type="text" id="formulaPages" placeholder="例如 2,5；每次最多六页">
         <button class="btn btn-line btn-sm" id="btnFormulaEvidence">识别选中公式页</button>
         <p class="hint">将选中页发送给设置中的视觉模型；本地端点可留在本机。识别结果仍需对照原页核对。</p>
         <pre id="formulaEvidence"></pre>
         <details><summary>给考点添加外链配图</summary>
           <select id="imagePoint" aria-label="选择考点"></select>
           <input id="imageUrl" type="url" placeholder="公网 HTTPS 图片地址">
-          <input id="imageCaption" placeholder="图片说明与来源">
+          <input type="text" id="imageCaption" placeholder="图片说明与来源">
           <button class="btn btn-line btn-sm" id="btnAddImage">添加后重新导出</button>
         </details>
+      </details>
       </section>
       <section class="transcript hidden" id="transcript">
         <button class="t-head" id="btnTranscript" aria-expanded="false">
@@ -180,6 +238,13 @@
           <button class="btn btn-line btn-sm" id="btnTranscriptDownload">导出当前稿</button>
           <button class="btn btn-line btn-sm" id="btnTranscriptJson">导出标注 JSON</button>
         </div>
+        <div class="transcript-find hidden" id="transcriptFind">
+          <input type="text" id="transcriptSearch" placeholder="搜索当前稿件" aria-label="搜索当前稿件">
+          <span id="matchCount" role="status"></span>
+          <button class="btn btn-line btn-sm" id="prevMatch">上一处</button>
+          <button class="btn btn-line btn-sm" id="nextMatch">下一处</button>
+        </div>
+        <div id="clipPlayer" class="hidden"></div>
         <div class="t-body hidden" id="transcriptBody"></div>
       </section>
 
@@ -197,6 +262,13 @@
             </button>
           </div>
         </div>
+        <div class="reading-tools">
+          <span class="reading-label" aria-hidden="true">阅读索引</span>
+          <select id="headingIndex" aria-label="跳转到复习章节"><option>章节导航</option></select>
+          <button class="btn btn-ghost btn-sm" id="btnRead">专注阅读</button>
+          <button class="btn btn-ghost btn-sm" id="btnPrint">打印 / PDF</button>
+        </div>
+        <p id="revisionHint" class="hint hidden">正在阅读历史版本。自测使用当前指导；历史稿的页码不与现有讲义强行关联。</p>
         <article class="prose" id="resultBody"></article>
       </section>
     </div>
@@ -211,11 +283,13 @@
           </button>
         </div>
         <div class="doc-meta" id="courseMeta"></div>
+        <div class="recall-strip" id="courseRecall"></div>
         <div class="doc-actions">
           <button class="btn btn-solid" id="btnSummary">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h13"/></svg>
             <span>生成期末总复习</span>
           </button>
+          <button class="btn btn-line" id="btnCourseLesson">添加课堂</button>
           <button class="btn btn-ghost btn-sm" id="btnDeleteCourse" title="只删课程分组，课堂会回到未分类">删除课程</button>
         </div>
       </header>
@@ -229,26 +303,26 @@
       </div>
 
       <section class="lesson-table-wrap">
-        <h3 class="sec-title">这门课下的课堂</h3>
+        <div class="desk-section-head"><h3>这门课下的课堂</h3><span lang="en" aria-hidden="true">LECTURE INDEX</span></div>
         <div id="courseLessons"></div>
       </section>
 
       <section class="panel course-memory">
         <details id="batchImport"><summary>批量导入本课程的讲义与录音</summary>
           <p class="hint">选择多个文件，核对“课堂名称”；名称相同的讲义和录音会归到同一堂课。</p>
-          <input id="batchFiles" type="file" multiple accept=".pdf,.ppt,.pptx,.doc,.docx,.md,.txt,.mp3,.wav,.m4a,.aac,.ogg,.flac,.mp4,.mov,.mkv">
+          <input id="batchFiles" type="file" multiple accept=".pdf,.ppt,.pptx,.doc,.docx,.md,.markdown,.txt,.mp3,.wav,.m4a,.aac,.ogg,.flac,.amr,.wma,.opus,.webm,.mp4,.mov,.mkv">
           <div id="batchRows"></div>
           <button class="btn btn-line btn-sm" id="btnBatchImport">按分组新建并导入</button>
           <p id="batchProgress" class="hint"></p>
         </details>
         </section>
       <section class="panel course-memory">
-        <h3>课程记忆</h3>
+        <details><summary>课程记忆与术语约定</summary>
         <label><input type="checkbox" id="memoryEnabled" checked> 生成时参考本课程的前课内容</label>
         <textarea id="memoryNotes" rows="3" maxlength="4000" placeholder="补充本课程的术语、符号约定（标记为你的笔记）"></textarea>
         <div><button class="btn btn-line btn-sm" id="btnSaveMemory">保存约定</button>
         <button class="btn btn-line btn-sm" id="btnViewMemory">查看记忆来源</button></div>
-        <pre id="memorySources" class="hidden"></pre>
+        <pre id="memorySources" class="hidden"></pre></details>
       </section>
       <section class="result hidden" id="sumResult">
         <div class="result-bar">
@@ -263,19 +337,19 @@
 </div>
 
 <!-- 新建课堂 -->
-<div class="modal" id="newModal" aria-hidden="true">
+<div class="modal" id="newModal" aria-hidden="true" inert role="dialog" aria-modal="true" aria-labelledby="newTitle">
   <div class="modal-card narrow">
     <div class="modal-head"><h2 id="newTitle">新建课堂</h2></div>
     <div class="modal-body">
       <div class="field">
-        <label id="newNameLabel">课堂名称</label>
+        <label id="newNameLabel" for="newName">课堂名称</label>
         <input type="text" id="newName" placeholder="例如：第 5 讲 · 卷积神经网络">
       </div>
       <div class="field" id="newCourseField">
-        <label>归到哪门课<em>可以留空，之后再整理</em></label>
+        <label for="newCourse">归到哪门课<em>可以留空，之后再整理</em></label>
         <select id="newCourse"></select>
       </div>
-      <p class="tip" id="newTip">一个课堂 = 这节课的所有讲义 + 所有录音，可以放多份。</p>
+      <p class="tip" id="newTip">可导入讲义或录音，也可以直接写卡片。</p>
     </div>
     <div class="modal-foot">
       <button class="btn btn-line" id="btnCancelNew">取消</button>
@@ -285,10 +359,10 @@
 </div>
 
 <!-- 设置 -->
-<aside class="drawer" id="drawer" aria-hidden="true">
+<aside class="drawer" id="drawer" aria-hidden="true" inert role="dialog" aria-modal="true" aria-label="设置">
   <div class="drawer-head">
     <h2>设置</h2>
-    <button class="icon-btn" id="btnCloseDrawer">✕</button>
+    <button class="icon-btn" id="btnCloseDrawer" aria-label="关闭设置">✕</button>
   </div>
   <div class="drawer-body">
 
@@ -352,7 +426,7 @@
           <span>本地 SenseVoice</span>
           <span class="pill" id="svState">未安装</span>
         </div>
-        <p class="local-note" id="svNote">约 230MB 模型，中文识别比 Whisper 强，纯 CPU 约 20 倍实时。</p>
+        <p class="local-note" id="svNote">约 230 MB，下载后可离线转写；速度取决于电脑和录音。</p>
         <div class="bar thin hidden" id="svBarWrap"><i id="svBar"></i></div>
         <button class="btn btn-line btn-sm" id="btnDownloadModel">下载模型</button>
       </div>
@@ -383,7 +457,7 @@
 
     <section class="group">
       <h3 class="group-title">数据</h3>
-      <p class="tip" style="margin-top:0">课堂、录音、生成结果全部只存在这台电脑上。换电脑或重装前导出一份备份带走。</p>
+      <p class="tip" style="margin-top:0">备份含课程、讲义、录音、指导、自测与笔记，默认不含密钥。请妥善保管，换电脑或重装前导出。</p>
       <div class="data-actions">
         <a class="btn btn-line btn-sm" id="btnBackup" href="/api/backup">导出备份</a>
         <button class="btn btn-line btn-sm" id="btnRestore">恢复备份</button>
@@ -394,8 +468,8 @@
     <section class="group">
       <h3 class="group-title">关于</h3>
       <p class="tip" style="margin-top:0" id="aboutVer">—</p>
-      <p class="tip">录音默认只在本机转写；选了云端语音引擎时才会传给对应服务商。
-        大模型 API Key 保存在本机 data/config.json，不会上传到别处。</p>
+      <p class="tip">选用云端语音时会发送录音，云端大模型会接收讲义文字、逐字稿与启用的课程记忆；视觉模型接收所选页。
+        API Key 会保存到本机配置文件，并用于请求你配置的端点。</p>
     </section>
 
   </div>
@@ -406,8 +480,27 @@
 
 <div class="scrim" id="scrim"></div>
 <div class="picker hidden" id="courseMenu"></div>
-<div class="toasts" id="toasts"></div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
+<dialog class="study-dialog" id="studyDialog" aria-labelledby="deckName">
+  <header class="study-head">
+    <div><div class="eyebrow" id="deckKind">本地自测</div><h2 id="deckName">今日复习</h2></div>
+    <button type="button" class="btn btn-line btn-sm" id="studyExport" hidden>导出练习单</button>
+    <button type="button" class="icon-btn" aria-label="关闭自测" id="closeStudy">✕</button>
+  </header>
+  <div class="study-main">
+    <div class="study-filter" id="studyFilter"></div>
+    <div id="studyCard"></div>
+    <p class="study-error" id="studyError" role="alert"></p>
+  </div>
+  <footer class="study-foot" id="studyFoot"></footer>
+</dialog>
+<dialog class="source-dialog" id="sourceDialog" aria-labelledby="sourceTitle">
+  <header class="study-head"><h2 id="sourceTitle">讲义原页</h2><button class="icon-btn" id="closeSource" aria-label="关闭原页">✕</button></header>
+  <div id="sourceBody"></div>
+</dialog>
+<script src="/static/study.js"></script>
+<script src="/static/studio.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

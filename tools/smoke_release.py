@@ -94,6 +94,8 @@ def smoke(zip_path: Path) -> None:
 
     starts = list(root.glob("start*.bat")) + list(root.glob("start*.sh"))
     check("带了启动脚本", len(starts), lambda n: n is not None and n >= 1)
+    check("带了复习升级指南", (root / "docs/UPGRADE_v1.2.0.md").is_file(), True)
+    check("带了前端设计规范", (root / "docs/EDITORIAL_DESIGN.md").is_file(), True)
     check("带了 README", (root / "README.md").exists(), True)
     check("带了 LICENSE", (root / "LICENSE").exists(), True)
     check("带了第三方许可说明", (root / "THIRD_PARTY_NOTICES.md").exists(), True)
@@ -160,6 +162,8 @@ def smoke(zip_path: Path) -> None:
             check(f"{name} 首页是个页面", b"<html" in body.lower(), True)
 
             # 共用静态资源：theme.css 在 shared/web 里，走的是双目录查找
+            status, body = fetch(f"{base}/static/editorial.css")
+            check(f"{name} 能取到共享纸面主题", status == 200 and b"--ed-paper" in body, True)
             status, body = fetch(f"{base}/static/theme.css")
             check(f"{name} 能取到共用 theme.css", (status, len(body) > 500), lambda v: v == (200, True))
             status, body = fetch(f"{base}/static/app.js")
@@ -171,7 +175,9 @@ def smoke(zip_path: Path) -> None:
             status, _ = fetch(blocked)
             check(f"{name} 拒绝无令牌写请求", status, 403)
             if name == "buketang":
-                for asset in ("richtext.js", "vendor/katex/katex.min.js", "vendor/katex/katex.min.css",
+                status, body = fetch(f"{base}/api/review")
+                check("可读取空白自测队列", status == 200 and b'"cards":[]' in body.replace(b" ", b""), True)
+                for asset in ("study.js", "studio.js", "studio.css", "desk.css", "study-editorial.css", "richtext.js", "vendor/katex/katex.min.js", "vendor/katex/katex.min.css",
                               "vendor/katex/fonts/KaTeX_Main-Regular.woff2", "vendor/markdown-it/markdown-it.min.js"):
                     status, _ = fetch(f"{base}/static/{asset}")
                     check(f"{name} 离线资源 {asset}", status, 200)

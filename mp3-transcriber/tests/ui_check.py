@@ -80,13 +80,12 @@ def api(base: str, path: str, method: str = "GET", payload=None):
         return json.loads(exc.read().decode("utf-8", "replace") or "{}")
 
 
-def upload(base: str, path: Path) -> dict:
-    import requests
-    token = requests.get(base + "/api/security").json()["token"]
-    with path.open("rb") as fh:
-        r = requests.post(f"{base}/api/upload", files={"files": (path.name, fh, "audio/wav")}, headers={"X-CSRF-Token": token},
-                          timeout=120)
-    return r.json()
+def upload_in_browser(c: CDP, *files: Path) -> None:
+    # Use the browser's file-selection event, not an HTTP helper that bypasses
+    # the real XHR, including the token middleware and rejection messages.
+    root = c.cmd("DOM.getDocument")["root"]["nodeId"]
+    node = c.cmd("DOM.querySelector", nodeId=root, selector="#fileInput")["nodeId"]
+    c.cmd("DOM.setFileInputFiles", nodeId=node, files=[str(f) for f in files])
 
 
 def wait_health(base: str, timeout: float = 25.0) -> bool:
@@ -135,6 +134,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="「语音转录工坊」交互验收")
     ap.add_argument("--url", default="", help="指向已运行的服务；不填则自动起一个")
     ap.add_argument("--keep", action="store_true", help="保留临时数据目录")
+    ap.add_argument("--screenshots", type=Path, help="可选：保存脱敏的合成数据验收截图")
     args = ap.parse_args()
 
     proc, tmp_root, base, log_path = None, None, args.url, None
@@ -146,17 +146,27 @@ def main() -> None:
         proc, base = boot(data_dir, log_path)
         print(f"\n临时服务: {base}\n数据目录: {data_dir}")
 
-    audio = make_wav((tmp_root or Path(tempfile.mkdtemp(prefix="tr_ui_"))) / "demo.wav")
-    c = CDP(base)
+    audio = make_wav((tmp_root or Path(tempfile.mkdtemp(prefix="tr_ui_"))) / "demo.wav", 24)
+    bad_type = audio.with_name("错误格式.txt")
+    bad_type.write_text("Should be rejected", encoding="utf-8")
+    c = None
     try:
+        c = CDP(base)
         c.viewport(1440, 1000)
         c.goto(base, 3.0)
         c.watch_errors()
 
         print("\n[首屏]")
+        if args.screenshots:
+            c.shot("transcriber-light", args.screenshots)
         check("空状态可见", c.js("document.querySelector('#emptyState').classList.contains('show')"), True)
         check("任务计数为 0", c.js("document.querySelector('#taskCount').textContent"), "0")
         check("拖拽区在", c.js("!!document.querySelector('#dropzone')"), True)
+        check("导入与归档拥有独立编号", c.js(
+            "[...document.querySelectorAll('main .issue-marker')].map(e=>e.textContent.trim())"), ["01 /", "02 /"])
+        check("导入标题大于标题栏", c.js(
+            "parseFloat(getComputedStyle(document.querySelector('#uploadTitle')).fontSize) > "
+            "parseFloat(getComputedStyle(document.querySelector('.brand-text h1')).fontSize)"), True)
         check("引擎标签有文字", c.js(
             "(document.querySelector('#chipEngine').textContent||'').trim().length > 0"), True)
 
@@ -166,7 +176,7 @@ def main() -> None:
         time.sleep(1.6)
         check("提示条出现而不是弹窗抢焦点", c.js(
             "!document.querySelector('#setupNote').classList.contains('hidden')"), True)
-        check("状态标签说未配置", c.js("document.querySelector('#chipKey').textContent"), "未配置凭证")
+        check("状态标签说未配置", c.js("document.querySelector('#chipKey').textContent"), "引擎未就绪")
         check("没有自动弹出设置抽屉", c.js("document.querySelector('#drawer').classList.contains('open')"), False)
 
         print("\n[打开演示模式]")
@@ -177,11 +187,13 @@ def main() -> None:
         check("提示条收起", c.js("document.querySelector('#setupNote').classList.contains('hidden')"), True)
 
         print("\n[上传 → 转写 → 完成]")
-        res = upload(base, audio)
-        check("上传被接受", (res or {}).get("ok"), True)
-        check("没有文件被拒", (res or {}).get("rejected"), [])
+        upload_in_browser(c, audio, bad_type)
+        time.sleep(1.5)
+        feedback = c.js("document.querySelector('#uploadFeedback').textContent")
+        check("真实浏览器上传带令牌且被接受", feedback, lambda x: "已加入队列：1 个文件" in x)
+        check("不支持的格式单独显示", feedback, lambda x: "错误格式.txt" in x and "不支持的格式" in x)
         c.js("refreshJobs()")
-        time.sleep(1.0)
+        time.sleep(0.5)
         check("任务卡出现", c.js("document.querySelectorAll('.job').length"), 1)
         check("计数变 1", c.js("document.querySelector('#taskCount').textContent"), "1")
         check("空状态收起", c.js("document.querySelector('#emptyState').classList.contains('show')"), False)
@@ -189,7 +201,7 @@ def main() -> None:
 
         done = False
         for _ in range(60):
-            if c.js("document.querySelector('.job .badge').textContent") == "已完成":
+            if c.js("document.querySelector('.job .badge')?.textContent") == "已完成":
                 done = True
                 break
             c.js("refreshJobs()")
@@ -201,6 +213,12 @@ def main() -> None:
             "document.querySelectorAll('.job-actions .dl').length"), lambda n: n is not None and n >= 3)
         check("下载按钮文字含 Markdown", c.js(
             "[...document.querySelectorAll('.job-actions .dl')].some(b=>b.textContent.includes('Markdown'))"), True)
+        c.js("document.querySelector('#taskSearch').value='不存在的录音';"
+             "document.querySelector('#taskSearch').dispatchEvent(new Event('input'))")
+        check("按名称筛选并显示空状态", c.js(
+            "document.querySelectorAll('.job:not(.hidden)').length"), 0)
+        c.js("document.querySelector('#btnResetFilters').click()")
+        check("清除筛选恢复列表", c.js("document.querySelectorAll('.job:not(.hidden)').length"), 1)
         check("有压缩包下载", c.js(
             "[...document.querySelectorAll('.job-actions .dl')].some(b=>b.textContent.includes('压缩包'))"), True)
 
@@ -211,20 +229,53 @@ def main() -> None:
         check("弹层打开", c.js("document.querySelector('#modal').classList.contains('open')"), True)
         check("正文有渲染内容", c.js("document.querySelector('#modalBody').textContent.trim().length"),
               lambda n: n is not None and n > 20)
-        check("两个视图标签", c.js("document.querySelectorAll('#modalTabs button').length"), 2)
+        check("阅读、时间轴和原文", c.js("document.querySelectorAll('#modalTabs button').length"), 3)
+        c.js("document.querySelector('#previewSearch').value='示例文本';"
+             "document.querySelector('#previewSearch').dispatchEvent(new Event('input'))")
+        check("正文搜索确实高亮命中", c.js("document.querySelector('#modalBody mark')?.textContent"), "示例文本")
+        check("匹配位置可见", c.js("document.querySelector('#searchCount').textContent"), "1 / 1")
+        c.js("document.querySelector('#previewSearch').value='[';"
+             "document.querySelector('#previewSearch').dispatchEvent(new Event('input'))")
+        check("正则符号按原文搜索", c.js("document.querySelector('#searchCount').textContent"), "无匹配")
+        c.js("document.querySelector('#previewSearch').value='';"
+             "document.querySelector('#previewSearch').dispatchEvent(new Event('input'));"
+             "document.querySelector('[data-tab=timeline]').click()")
+        time.sleep(0.4)
+        check("时间轴显示两个片段", c.js("document.querySelectorAll('.cue-time').length"), 2)
+        check("时间轴明确区分模拟文字", c.js("document.querySelector('#previewContext').textContent.includes('不是对这段录音的真实识别')"), True)
+        check("原录音加载时长", c.js("document.querySelector('#previewAudio').duration"), 24)
+        job = api(base, "/api/jobs")[0]
+        req = urllib.request.Request(base + "/api/jobs/" + job["id"] + "/audio",
+                                     headers={"Range": "bytes=0-99"})
+        with urllib.request.urlopen(req, timeout=10) as stream:
+            check("浏览器可分段请求音频", (stream.status, len(stream.read())), (206, 100))
+        c.cmd("Runtime.evaluate", expression="document.querySelectorAll('button.cue-time')[1].click()",
+              userGesture=True)
+        time.sleep(0.7)
+        check("点击第二段跳转并播放录音", c.js(
+            "(() => {const a=document.querySelector('#previewAudio');return !a.paused && a.currentTime>6;})()"), True)
+        c.js("document.querySelector('#previewAudio').pause()")
+        if args.screenshots:
+            c.shot("transcriber-timeline", args.screenshots)
+        check("复听进度记在本机", c.js("JSON.parse(localStorage.getItem('transcriber.lastPlay')).seconds > 6"), True)
+        c.js("document.querySelector('#btnCloseModal').click();"
+             "document.querySelector('.dl-primary').click();")
+        time.sleep(1.1)
+        check("重新打开恢复上次位置", c.js("document.querySelector('#previewAudio').currentTime > 6"), True)
         c.js("[...document.querySelectorAll('#modalTabs button')].find(b=>b.dataset.tab==='raw').click()")
         time.sleep(0.5)
         check("原文视图是 pre", c.js("!!document.querySelector('#modalBody pre')"), True)
 
         print("\n[复制 Markdown]")
         c.js("Object.defineProperty(navigator,'clipboard',{configurable:true,"
-             "value:{writeText:()=>Promise.reject(new Error('denied'))}})")
+             "value:{writeText:()=>Promise.reject(new Error('denied'))}});"
+             "document.execCommand=()=>false")
         c.js("document.querySelector('#btnCopyMd').click()")
         time.sleep(0.7)
         check("剪贴板被拒时弹手动复制", c.js("!!document.querySelector('.copy-area')"), True)
         check("复制内容非空", c.js("(document.querySelector('.copy-area')||{}).value?.length"),
               lambda n: n is not None and n > 20)
-        c.js("document.querySelector('.copy-area')?.closest('.modal')?.remove()")
+        c.js("document.querySelector('.copy-area')?.closest('.modal')?.querySelector('[data-act=close]').click()")
         c.js("document.querySelector('#btnCloseModal')?.click()")
         time.sleep(0.5)
         check("弹层可关闭", c.js("document.querySelector('#modal').classList.contains('open')"), False)
@@ -260,8 +311,11 @@ def main() -> None:
         c.js("document.querySelector('[data-theme-toggle]').click()")
         time.sleep(0.3)
         check("第二次点 → 深色", c.js("document.documentElement.dataset.theme"), "dark")
-        check("深色下纸面 token 变深", c.js(
-            "getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()"), "#17150f")
+        check("深色下实际纸面变深", c.js(
+            "(() => {const [r,g,b]=getComputedStyle(document.body).backgroundColor.match(/\\d+/g).map(Number);"
+            "return (r+g+b)/3 < 65;})()"), True)
+        if args.screenshots:
+            c.shot("transcriber-dark", args.screenshots)
         check("深色下正文是浅色字（可读）", c.js(
             "(()=>{const m=getComputedStyle(document.body).color.match(/\\d+/g);"
             "return m? (+m[0]+ +m[1]+ +m[2])/3 : null})()"),
@@ -276,10 +330,34 @@ def main() -> None:
         check("删除前先确认", c.js(
             "!!document.querySelector('.modal.open [data-act=\"yes\"]')"), True)
         check("说明里提到不能恢复", c.js(
-            "document.body.innerText.includes('不能恢复')"), True)
+            "document.body.innerText.includes('无法恢复')"), True)
         c.js("document.querySelector('.modal.open [data-act=\"no\"]').click()")
         time.sleep(0.6)
         check("取消后任务还在", c.js("document.querySelectorAll('.job').length"), 1)
+
+        print("\n[Word 单格式也可查阅]")
+        api(base, "/api/config", "POST", {"outputs": ["docx"], "include_timeline": False})
+        c.js("loadConfig()")
+        word_only = make_wav(audio.with_name("Word-复习.wav"), 3.0)
+        upload_in_browser(c, word_only)
+        for _ in range(25):
+            if c.js("document.querySelector('.job .job-name')?.textContent === 'Word-复习.wav' && "
+                    "document.querySelector('.job .badge')?.textContent === '已完成'"):
+                break
+            time.sleep(.4)
+        c.js("document.querySelector('.job .dl-primary')?.click()")
+        time.sleep(.7)
+        check("Word-only 在线可读", c.js("document.querySelector('#modalBody')?.textContent"),
+              lambda x: "示例文本" in x)
+        check("导出关闭时间轴不妨碍在线复听", c.js("document.querySelector('[data-tab=timeline]').disabled"), False)
+        c.viewport(360, 800, mobile=True)
+        check("窄屏把音频控件放在完整一行", c.js(
+            "document.querySelector('#previewAudio').getBoundingClientRect().width >= 285"), True)
+        if args.screenshots:
+            c.shot("transcriber-mobile", args.screenshots)
+        check("窄屏预览不横向溢出", c.js(
+            "document.querySelector('#modal .modal-card').scrollWidth <= document.querySelector('#modal .modal-card').clientWidth + 2"), True)
+        c.js("document.querySelector('#btnCloseModal')?.click()")
 
         print("\n[清理任务]")
         c.js("document.querySelector('#btnClearDone').click()")
@@ -301,7 +379,8 @@ def main() -> None:
         check("无 JS 报错", c.js("(window.__errs||[]).slice(0,5)"), [])
 
     finally:
-        c.close()
+        if c is not None:
+            c.close()
         if proc is not None:
             proc.terminate()
             try:

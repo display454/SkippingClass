@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+import json
 import re
 import shutil
 from shared.document import write_docx
@@ -53,7 +54,7 @@ def _md_header(title: str, lesson_name: str, mode: str, analysis: dict) -> list[
     badge = "极限版 · 核心考点" if mode == "extreme" else "详细版 · 全量整理"
     lines = [
         "---",
-        f'title: "{lesson_name} · {badge}"',
+        "title: " + json.dumps(f"{lesson_name} · {badge}", ensure_ascii=False),
         f'generated: "{stamp}"',
         f"key_points: {len(analysis.get('key_points') or [])}",
         "---",
@@ -63,6 +64,13 @@ def _md_header(title: str, lesson_name: str, mode: str, analysis: dict) -> list[
         f"> {badge} · 生成于 {stamp}",
         "",
     ]
+    source = {"handout": "仅讲义 · 未使用录音，不代表老师口头强调",
+              "audio": "仅录音 · 建议回听原文核对术语与公式",
+              "combined": "讲义与录音 · AI 整理，考法是推测"}.get(analysis.get("source_mode"))
+    if source:
+        lines += [f"> 材料范围：{source}", ""]
+    if analysis.get("outdated"):
+        lines += ["> 注意：这是旧指导的重新导出。材料已变更，原页码和时间仅供参考，未附加现有讲义截图。", ""]
     if analysis.get("summary"):
         lines += ["## 一句话说清这节课", "", analysis["summary"], ""]
     return lines

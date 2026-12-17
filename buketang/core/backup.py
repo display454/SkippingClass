@@ -6,6 +6,23 @@ import re
 from pathlib import Path
 
 
+def validate_review(progress: dict) -> None:
+    """Do not overwrite a partial or malformed file on the next successful grade."""
+    if not isinstance(progress, dict) or not all(isinstance(progress.get(k), dict)
+                                                 for k in ("review", "manual_cards")):
+        raise ValueError("复习进度文件无效")
+    for key, item in progress["manual_cards"].items():
+        if (not re.fullmatch(r"m_[0-9a-f]{16}", key) or not isinstance(item, dict)
+                or not all(isinstance(item.get(k), str) and item[k].strip() for k in ("title", "detail"))):
+            raise ValueError("手写卡片无效")
+    for key, item in progress["review"].items():
+        if (not re.fullmatch(r"(?:m_[0-9a-f]{16}|[0-9a-f]{24})", key) or not isinstance(item, dict)
+                or not isinstance(item.get("version"), str) or not re.fullmatch(r"[0-9a-f]{32}", item["version"])
+                or item.get("grade") not in ("", "again", "known") or not isinstance(item.get("note"), str)
+                or type(item.get("starred")) is not bool or type(item.get("level")) is not int):
+            raise ValueError("自测记录无效")
+
+
 def prepare_restore(root: Path, destination: Path) -> None:
     def read_json(path: Path):
         try:
@@ -58,6 +75,9 @@ def prepare_restore(root: Path, destination: Path) -> None:
         lesson = read_json(path)
         if not isinstance(lesson, dict) or identifier(lesson.get("id")) != path.parent.name:
             raise ValueError("备份中的课堂数据无效")
+        review_path = path.with_name("review.json")
+        if review_path.exists():
+            validate_review(read_json(review_path))
         anchor = f"lessons/{lesson['id']}"
         for collection in ("materials", "audios"):
             items = lesson.get(collection, [])

@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 # 必须在 import core.config 之前设好：数据目录在模块加载时就定下来了
 os.environ.setdefault("TRANSCRIBER_DATA_DIR", tempfile.mkdtemp(prefix="tr_selftest_"))
 
-from core import config, render                  # noqa: E402
+from core import config, preview, render         # noqa: E402
 from core.pipeline import store                  # noqa: E402
 from shared import audio_utils as audio          # noqa: E402
 from shared.asr import catalog, spec_of          # noqa: E402
@@ -123,6 +123,23 @@ def main() -> int:
     ok &= check("Word 段落数正常", len(texts) > 10, f"{len(texts)} 段")
     ok &= check("Word 含文字稿标题", any(t == "文字稿" for t in texts))
     ok &= check("Word 含时间轴标题", any(t == "时间轴" for t in texts))
+
+    # New reader data stays available even when only Word is selected and its
+    # exported timeline is off. Old outputs with no sidecar remain readable.
+    sidecar = md_path.parent / preview.SIDECAR
+    data = preview.load_preview(md_path)
+    ok &= check("独立预览数据含结构化时间轴", bool(data["segments"]) and any(row["start"] > 1200 for row in data["segments"]))
+    ok &= check("演示稿包含显著提醒", "演示模式" in data["note"] and any("演示模式" in t for t in texts))
+    sidecar.unlink()
+    for fmt, output_file in job.outputs.items():
+        data = preview.load_preview(Path(output_file))
+        ok &= check(f"历史 {fmt} 不迁移也能读稿", bool(data["paragraphs"]) and bool(data["segments"]))
+    word_dir = TMP / "word_only"
+    filename = word_dir / "no_timeline.docx"
+    render.render_docx(filename, {"title": "纯 Word"}, [(0, "第一段")], [], include_timeline=False)
+    data = preview.load_preview(filename)
+    ok &= check("历史 Word 可读且不虚构时间轴", data["paragraphs"] == ["第一段"] and not data["segments"])
+    ok &= check("播放器不会把上传目录外的文件作为录音源", preview.player_source(job, config.UPLOAD_DIR) is None)
 
     print("\n--- Markdown 前 700 字 ---")
     print(md[:700])

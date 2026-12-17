@@ -16,7 +16,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from shared.storage import write_json
 from shared import transcript as transcript_tools
-from shared.local_security import redact_message
+from shared.local_security import redact_message, SECRET_FIELDS
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,7 @@ from shared.asr import ASRError, Segment, build, spec_of
 
 from . import compose, config, ingest
 from .analyze import CourseContext, analyze
+from .backup import validate_review
 from .llm import LLMClient, LLMError
 
 STATUS_LABEL = {
@@ -136,6 +137,22 @@ class LessonStore:
                     data["status"] = "draft"
                     data["stage"] = "上次执行被中断"
                     data["progress"] = 0
+                # A pending material from a previous process has no queued worker.
+                # Do not leave the backup and study controls blocked indefinitely.
+                for material in data.get("materials", []):
+                    if material.get("status") == "pending":
+                        material.update(status="failed", error="上次解析中断，请重试")
+                # A small, separate file keeps grading a card O(progress), not
+                # O(hours of transcript). Never rewrite damaged progress silently.
+                study = folder / "review.json"
+                if study.is_file():
+                    try:
+                        progress = json.loads(study.read_text(encoding="utf-8"))
+                        validate_review(progress)
+                        data["review"] = progress.get("review", {})
+                        data["manual_cards"] = progress.get("manual_cards", {})
+                    except (OSError, UnicodeError, ValueError):
+                        data["review_error"] = True
                 self._lessons[data["id"]] = data
 
         # Give legacy courses a stable, editable sequence before mixed old/new lessons are sorted.
@@ -151,7 +168,17 @@ class LessonStore:
             lesson["updated"] = time.time()
             d = self._dir(lesson["id"])
             d.mkdir(parents=True, exist_ok=True)
-            write_json(self._json_path(lesson["id"]), lesson)
+            write_json(self._json_path(lesson["id"]), {k: v for k, v in lesson.items()
+                       if k not in ("review", "manual_cards", "review_error")})
+
+    def save_review(self, lesson_id: str, **changes) -> None:
+        with self._lock:
+            lesson = self._lessons[lesson_id]
+            if lesson.get("review_error"):
+                raise OSError("无法读取已有自测记录")
+            data = {k: changes.get(k, lesson.get(k, {})) for k in ("review", "manual_cards")}
+            write_json(self._dir(lesson_id) / "review.json", data)
+            lesson.update(data)
 
     def update(self, lesson_id: str, **kwargs: Any) -> None:
         with self._lock:
@@ -187,7 +214,9 @@ class LessonStore:
 
     def delete(self, lesson_id: str) -> None:
         with self._lock:
-            if self.get(lesson_id) and self.get(lesson_id).get("status") in RUNNING_STATUS:
+            if lesson_id not in self._lessons:
+                return
+            if self._lessons[lesson_id].get("status") in RUNNING_STATUS:
                 raise ValueError("请先停止正在运行的任务")
             self._lessons.pop(lesson_id, None)
         shutil.rmtree(self._dir(lesson_id), ignore_errors=True)
@@ -268,7 +297,7 @@ class LessonStore:
         已经生成过指导的，不要把状态打回「待分析」——结果还在，
         用户可能还想接着看；只标一个「有更新」，让他自己决定要不要重跑。
         """
-        if lesson.get("guides") and lesson.get("status") == "done":
+        if lesson.get("guides"):
             lesson["stale"] = True
             lesson["stage"] = "材料有更新，建议重新分析"
             return
@@ -285,6 +314,17 @@ class LessonStore:
         self.save(lesson)
         self._pool.submit(self._parse_material, lesson_id, mat["id"])
         return mat
+
+    def retry_material(self, lesson_id: str, material_id: str) -> bool:
+        with self._lock:
+            lesson = self.get(lesson_id)
+            mat = next((m for m in (lesson or {}).get("materials", []) if m.get("id") == material_id), None)
+            if not mat or mat.get("status") != "failed":
+                return False
+            mat.update(status="pending", error="")
+            self.save(lesson)
+            self._pool.submit(self._parse_material, lesson_id, material_id)
+            return True
 
     def _parse_material(self, lesson_id: str, material_id: str) -> None:
         lesson = self.get(lesson_id)
@@ -313,8 +353,9 @@ class LessonStore:
             mat["error"] = f"{type(exc).__name__}: {exc}"
 
         with self._lock:
-            lesson["updated"] = time.time()
-            self.save(lesson)
+            # A removed classroom must not be resurrected by a late parser.
+            if self._lessons.get(lesson_id) is lesson and mat in lesson["materials"]:
+                self.save(lesson)
 
     def add_audio(self, lesson_id: str, filename: str, stored: Path, size: int) -> dict:
         lesson = self.get(lesson_id)
@@ -335,22 +376,28 @@ class LessonStore:
         if not lesson:
             return
         gone = next((m for m in lesson["materials"] if m["id"] == material_id), None)
+        if not gone:
+            return
         lesson["materials"] = [m for m in lesson["materials"] if m["id"] != material_id]
         self._touch_after_change(lesson, lesson.get("stage") or "讲义待解析")
         self.save(lesson)
-        if gone:
-            for key in ("path", "pdf_path"):
-                p = gone.get(key)
-                if p:
-                    Path(p).unlink(missing_ok=True)
-            shutil.rmtree(self._dir(lesson_id) / "ingest" / material_id, ignore_errors=True)
+        for key in ("path", "pdf_path"):
+            p = gone.get(key)
+            if p:
+                Path(p).unlink(missing_ok=True)
+        shutil.rmtree(self._dir(lesson_id) / "ingest" / material_id, ignore_errors=True)
 
     def remove_audio(self, lesson_id: str, audio_id: str) -> None:
         lesson = self.get(lesson_id)
         if not lesson:
             return
         gone = next((a for a in lesson["audios"] if a["id"] == audio_id), None)
+        if not gone:
+            return
         lesson["audios"] = [a for a in lesson["audios"] if a["id"] != audio_id]
+        # The merged timestamps and manual annotations belong to the old mix.
+        # Published guides and their revision snapshots remain untouched.
+        lesson.update(transcript=[], transcript_text="", raw_revision="", cleaned=None)
         self._touch_after_change(lesson, lesson.get("stage") or "录音待转录")
         self.save(lesson)
         if gone and gone.get("path"):
@@ -434,21 +481,29 @@ class LessonStore:
             self.update(lesson_id, status="done" if lesson.get("guides") else "draft", progress=100,
                         stage="公式已转写，需对照原页核对后再生成", stale=bool(lesson.get("guides")))
             return
-        if mode != "export":
-            if not lesson.get("audios"):
-                raise ingest.IngestError("还没有导入课堂录音")
-            if mode == "guide":
-                if not lesson.get("materials"):
-                    raise ingest.IngestError("还没有导入讲义")
-                for mat in lesson["materials"]:
-                    if mat.get("status") != "parsed":
-                        self._parse_material(lesson_id, mat["id"])
-                failed = [m["filename"] for m in lesson["materials"] if m.get("status") != "parsed"]
-                if failed:
-                    raise ingest.IngestError("讲义未完整解析：" + "、".join(failed))
+        raw = []
+        if mode == "guide":
+            if not lesson.get("materials") and not lesson.get("audios"):
+                raise ingest.IngestError("请先导入讲义或录音，至少需要一种材料")
+            for mat in lesson["materials"]:
+                if mat.get("status") != "parsed":
+                    self._parse_material(lesson_id, mat["id"])
+            failed = [m["filename"] for m in lesson["materials"] if m.get("status") != "parsed"]
+            if failed:
+                raise ingest.IngestError("讲义未完整解析：" + "、".join(failed))
+            if not lesson.get("audios") and not any(
+                str(page.get("text") or "").strip() or page.get("formula_evidence")
+                for mat in lesson["materials"] for page in mat.get("pages", [])
+            ):
+                raise ingest.IngestError("讲义无可提取文字，请使用可复制的 PDF、识别公式页或补充录音")
+        if mode in ("transcribe", "clean") and not lesson.get("audios"):
+            raise ingest.IngestError("请先导入录音")
+        if mode != "export" and lesson.get("audios"):
             self.update(lesson_id, status="transcribing", stage="转录或复用已有录音", progress=10)
             raw = transcript_tools.normalize(self._transcribe_all(lesson_id, cfg))
             self._check_cancel(lesson_id)
+            if not any(str(row.get("text") or "").strip() for row in raw):
+                raise ASRError("未识别到可用语音，请检查录音或更换识别引擎")
             raw_hash = transcript_tools.fingerprint(raw)
             changes = {"transcript": raw, "transcript_text": transcript_to_text(raw), "raw_revision": raw_hash}
             if lesson.get("raw_revision") != raw_hash:
@@ -469,10 +524,11 @@ class LessonStore:
             client.on_usage = lambda value: self.update(lesson_id, last_usage=value)
             client.validate()
             course = courses.courses.get(lesson.get("course_id")) if lesson.get("course_id") else None
-            background = lesson["name"] + "\n" + (course or {}).get("memory_notes", "") + "\n课件：" + "\n".join(
+            notes = course.get("memory_notes", "") if course and course.get("memory_enabled", True) else ""
+            background = lesson["name"] + "\n" + notes + "\n课件：" + "\n".join(
                 page.get("text", "")[:500] for material in lesson.get("materials", []) for page in material.get("pages", [])
             )[:1800]
-            if mode == "clean" or cfg.get("guide", {}).get("preprocess", True):
+            if raw and (mode == "clean" or cfg.get("guide", {}).get("preprocess", True)):
                 cleaned = lesson.get("cleaned")
                 if not cleaned or cleaned.get("dependency_key") != preprocess.dependency_key(raw, client, background):
                     self.update(lesson_id, status="preprocessing", stage="筛选课程相关内容", progress=45)
@@ -498,7 +554,7 @@ class LessonStore:
                                              budget=min(3000, int(cfg["llm"].get("input_chars", 24000) * .12)))
             view = "clean" if cfg.get("guide", {}).get("preprocess", True) else "raw"
             transcript = transcript_tools.text(raw, lesson.get("cleaned"), view, identifiers=True)
-            if not transcript.strip():
+            if raw and not transcript.strip():
                 raise LLMError("净化稿为空，请恢复相关句段或关闭自动筛选")
             self.update(lesson_id, status="analyzing", stage="对照材料生成指导", progress=62)
             def progress(message, percentage):
@@ -507,11 +563,18 @@ class LessonStore:
             analysis = analyze(lesson["materials"], transcript, client, progress,
                                memory_text=memory_context["text"], checkpoint_dir=self._dir(lesson_id) / "analysis_cache")
             analysis["memory_sources"] = memory_context.get("sources", [])
+            analysis["source_mode"] = ("combined" if raw and lesson.get("materials")
+                                       else "audio" if raw else "handout")
         self._check_cancel(lesson_id)
         self.update(lesson_id, status="rendering", stage="生成复习稿与 Word", progress=90)
         revision = "rev_" + uuid.uuid4().hex[:12]
         out_dir = self.outputs_dir(lesson_id) / revision
-        shots = self._render_shots(lesson_id, lesson.get("materials", []), lesson.get("transcript_text", ""), analysis, cfg, out_dir)
+        # The old page numbers may now refer to an entirely different handout.
+        outdated = mode == "export" and bool(lesson.get("stale"))
+        if outdated:
+            analysis = {**analysis, "outdated": True}
+        shots = {} if outdated else self._render_shots(
+            lesson_id, lesson.get("materials", []), lesson.get("transcript_text", ""), analysis, cfg, out_dir)
         guides = compose.build_guides(lesson["name"], analysis, out_dir, shots,
                     {**cfg.get("guide", {}), "external_assets_dir": str(self._dir(lesson_id) / "external_cache")})
         self._check_cancel(lesson_id)
@@ -524,7 +587,8 @@ class LessonStore:
                             "created": lesson.get("updated", 0)})
         self.update(lesson_id, status="done", stage="已完成", progress=100, guides=guides,
                     analysis=analysis, current_revision=revision, history=history,
-                    schema_version=2, memory_context=memory_context, stale=False)
+                    schema_version=2, memory_context=memory_context,
+                    stale=bool(mode == "export" and lesson.get("stale")))
 
     def _transcribe_all(self, lesson_id: str, cfg: dict) -> list[dict]:
         lesson = self.get(lesson_id)
@@ -548,24 +612,33 @@ class LessonStore:
                 with path.open("rb") as stream:
                     for block in iter(lambda: stream.read(1024 * 1024), b""):
                         digest.update(block)
-                cache_key = transcript_tools.fingerprint([digest.hexdigest(), asr_cfg])
-                if item.get("transcription_key") == cache_key and item.get("cached_segments") is not None:
+                # Changing another provider or rotating an API key must not incur
+                # another paid transcription of an unchanged recording.
+                options = {k: v for k, v in pcfg.items() if k not in SECRET_FIELDS}
+                cache_key = transcript_tools.fingerprint([digest.hexdigest(), provider_id, options,
+                             asr_cfg.get("language", ""), asr_cfg.get("segment_minutes", 20)])
+                old_key = transcript_tools.fingerprint([digest.hexdigest(), asr_cfg])
+                if item.get("transcription_key") in (cache_key, old_key) and item.get("cached_segments"):
                     local_segments, duration = item["cached_segments"], item["duration"]
+                    item["transcription_key"] = cache_key
                 else:
                     provider.validate()
                     local_segments, duration = self._transcribe_one(
                         lesson_id, item, provider, spec, asr_cfg, 0, idx, len(audios))
+                    if not any(str(part.get("text") or "").strip() for part in local_segments):
+                        raise ASRError(f"未识别到可用语音，请检查录音或更换识别引擎：{item['filename']}")
                     item["cached_segments"] = local_segments
                     item["transcription_key"] = cache_key
                 segs = [{**segment, "start": segment["start"] + offset_seconds,
                          "end": segment["end"] + offset_seconds} for segment in local_segments]
             except ASRError as exc:
                 item["status"] = "failed"
-                item["error"] = str(exc)
+                item["error"] = redact_message(exc, asr_cfg)
                 self.save(lesson)
                 raise
 
             item["status"] = "done"
+            item["error"] = ""
             item["duration"] = duration
             item["segments"] = len(segs)
             merged.extend(segs)
@@ -586,62 +659,62 @@ class LessonStore:
             spec, int(asr_cfg.get("segment_minutes", 20)) * 60
         )
         work = self._dir(lesson_id) / "transcribe" / item["id"]
-        seg_files = audio.extract_segments(item["path"], work, duration, seg_seconds)
+        try:
+            seg_files = audio.extract_segments(item["path"], work, duration, seg_seconds)
 
-        opts = {"language": asr_cfg.get("language", "")}
-        results: list = [None] * len(seg_files)
-        done = 0
-        base_pct = 12 + (44 * index / max(1, total))
+            opts = {"language": asr_cfg.get("language", "")}
+            results: list = [None] * len(seg_files)
+            done = 0
+            base_pct = 12 + (44 * index / max(1, total))
 
-        def work_one(i: int, seg: dict):
-            data = Path(seg["path"]).read_bytes()
-            return i, provider.transcribe(data, seg["length"], opts)
+            def work_one(i: int, seg: dict):
+                data = Path(seg["path"]).read_bytes()
+                return i, provider.transcribe(data, seg["length"], opts)
 
-        cancelled = False
-        with ThreadPoolExecutor(max_workers=max(1, spec.concurrency)) as pool:
-            futures = {pool.submit(work_one, s["index"], s): s for s in seg_files}
-            for fut in as_completed(futures):
-                if self._is_cancelled(lesson_id):
-                    cancelled = True
-                    for f in futures:
-                        f.cancel()
-                    break
-                i, res = fut.result()
-                results[i] = res
-                done += 1
-                self.update(
-                    lesson_id,
-                    stage=f"转录中（{item['filename']} {done}/{len(seg_files)} 段）",
-                    progress=base_pct + (44 / max(1, total)) * (done / max(1, len(seg_files))),
-                )
+            cancelled = False
+            with ThreadPoolExecutor(max_workers=max(1, spec.concurrency)) as pool:
+                futures = {pool.submit(work_one, s["index"], s): s for s in seg_files}
+                for fut in as_completed(futures):
+                    if self._is_cancelled(lesson_id):
+                        cancelled = True
+                        for f in futures:
+                            f.cancel()
+                        break
+                    i, res = fut.result()
+                    results[i] = res
+                    done += 1
+                    self.update(
+                        lesson_id,
+                        stage=f"转录中（{item['filename']} {done}/{len(seg_files)} 段）",
+                        progress=base_pct + (44 / max(1, total)) * (done / max(1, len(seg_files))),
+                    )
 
-        if cancelled:
-            audio.cleanup([s["path"] for s in seg_files])
+            if cancelled:
+                self._cancel.discard(lesson_id)
+                raise RunCancelled("执行已取消")
+
+            out: list[dict] = []
+            for seg, res in zip(seg_files, results):
+                if not res:
+                    continue
+                off = offset + seg["offset"]
+                if res.segments:
+                    for s in res.segments:
+                        out.append({"start": s.start + off, "end": s.end + off,
+                                    "text": s.text, "speaker": s.speaker, "audio_id": item["id"],
+                                    "local_start": s.start + seg["offset"], "local_end": s.end + seg["offset"],
+                                    "estimated_time": bool(res.estimated_time)})
+                elif res.text.strip():
+                    out.append({"start": off, "end": off + seg["length"],
+                                "text": res.text.strip(), "speaker": None, "audio_id": item["id"],
+                                "local_start": seg["offset"], "local_end": seg["offset"] + seg["length"],
+                                "estimated_time": True})
+
+            out.sort(key=lambda x: x["start"])
+            return out, duration
+        finally:
+            # Generated slices must not remain in backups after errors/cancellation.
             shutil.rmtree(work, ignore_errors=True)
-            self._cancel.discard(lesson_id)
-            raise RunCancelled("执行已取消")
-
-        out: list[dict] = []
-        for seg, res in zip(seg_files, results):
-            if not res:
-                continue
-            off = offset + seg["offset"]
-            if res.segments:
-                for s in res.segments:
-                    out.append({"start": s.start + off, "end": s.end + off,
-                                "text": s.text, "speaker": s.speaker, "audio_id": item["id"],
-                                "local_start": s.start + seg["offset"], "local_end": s.end + seg["offset"],
-                                "estimated_time": bool(res.estimated_time)})
-            elif res.text.strip():
-                out.append({"start": off, "end": off + seg["length"],
-                            "text": res.text.strip(), "speaker": None, "audio_id": item["id"],
-                            "local_start": seg["offset"], "local_end": seg["offset"] + seg["length"],
-                            "estimated_time": True})
-
-        audio.cleanup([s["path"] for s in seg_files])
-        shutil.rmtree(work, ignore_errors=True)
-        out.sort(key=lambda x: x["start"])
-        return out, duration
 
     def _render_shots(self, lesson_id: str, materials: list[dict], transcript_text: str,
                       analysis: dict, cfg: dict, out_dir: Path | None = None) -> dict[int, str]:

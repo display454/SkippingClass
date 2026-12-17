@@ -1,0 +1,425 @@
+/* 练习手帖：页边索引、题面与原页。只影响自测和来源两个对话框。 */
+:is(#studyDialog,#sourceDialog) {
+  --folio-sheet: var(--ed-sheet, var(--card));
+  --folio-paper: var(--ed-paper, var(--paper));
+  --folio-ink: var(--ed-ink, var(--ink));
+  --folio-muted: var(--ed-muted, var(--ink-2));
+  --folio-line: var(--ed-rule, var(--line));
+  --folio-edge: var(--ed-rule-strong, var(--ink-3));
+  --folio-pine: var(--ed-pine, var(--studio));
+  --folio-inverse: var(--ed-pine-ink, var(--on-solid));
+  --folio-marker: var(--ed-marker, var(--err));
+  --folio-serif: var(--ed-serif, var(--font-serif));
+  --folio-mono: var(--ed-mono, var(--font-mono));
+  color: var(--folio-ink);
+  background: var(--folio-sheet);
+  border: 1px solid var(--folio-edge);
+  border-radius: 0;
+  box-shadow: none;
+  accent-color: var(--folio-pine);
+}
+:is(#studyDialog,#sourceDialog)::backdrop { background: rgb(14 25 20 / 52%); }
+#sourceDialog::backdrop { background: rgb(14 25 20 / 34%); }
+#studyDialog[open] {
+  width: min(58rem, calc(100vw - 2.5rem));
+  height: min(80dvh, 49rem);
+  max-height: 94dvh;
+  min-height: min(34rem, 94dvh);
+}
+#sourceDialog[open] {
+  width: min(55rem, calc(100vw - 2.5rem));
+  max-height: 87dvh;
+}
+:is(#studyDialog,#sourceDialog) .study-head {
+  padding: 1.15rem clamp(1.25rem,3vw,2.4rem) 1rem;
+  border-bottom: 1px solid var(--folio-edge);
+  gap: .85rem;
+}
+#studyDialog .study-head > div { max-height: 15dvh; min-width: 0; overflow-y: auto; }
+:is(#studyDialog,#sourceDialog) .study-head h2 {
+  color: var(--folio-ink);
+  font: 650 clamp(1.35rem, 2.65vw, 2rem)/1.25 var(--folio-serif);
+  margin: .25rem 0 0;
+  text-wrap: balance;
+}
+#studyDialog #deckKind {
+  color: var(--folio-muted);
+  font: 600 .71rem/1.4 var(--folio-mono);
+  letter-spacing: .075em;
+  text-transform: none;
+}
+#studyDialog #deckKind::before, #sourceDialog .study-head h2::before {
+  content: "";
+  display: inline-block;
+  width: .38rem;
+  height: .38rem;
+  margin-inline-end: .55rem;
+  vertical-align: .125em;
+  background: var(--folio-marker);
+}
+:is(#closeStudy,#closeSource) {
+  width: 2.65rem;
+  height: 2.65rem;
+  flex: 0 0 2.65rem;
+  font-size: 1rem;
+  border: 1px solid var(--folio-line);
+  border-radius: 0;
+  color: var(--folio-ink);
+}
+:is(#closeStudy,#closeSource):hover { border-color: var(--folio-edge); background: var(--folio-paper); }
+#studyDialog .study-main {
+  display: grid;
+  grid-template-columns: minmax(8.75rem, 10.25rem) minmax(0,1fr);
+  grid-template-rows: min-content 1fr;
+  align-content: start;
+  align-items: start;
+  padding: 0 clamp(1.25rem,3vw,2.4rem);
+  --folio-gutter: clamp(1.25rem,3.5vw,2.65rem);
+  column-gap: var(--folio-gutter);
+  min-height: 0;
+}
+#studyDialog .study-main::before {
+  content: "";
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-self: stretch;
+  border-inline-end: 1px solid var(--folio-line);
+  pointer-events: none;
+}
+#studyDialog #studyFilter {
+  grid-column: 1;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  align-self: start;
+  grid-row: 1 / span 2;
+  display: block;
+  min-width: 0;
+  padding: 1.6rem 0 1rem;
+  background: var(--folio-sheet);
+}
+#studyDialog #studyFilter:empty { display: none; }
+.folio-index-label {
+  color: var(--folio-muted);
+  border-bottom: 1px solid var(--folio-line);
+  padding-bottom: .6rem;
+  margin-bottom: .4rem;
+  font: 650 .72rem/1.45 var(--folio-mono);
+  letter-spacing: .075em;
+}
+.folio-index-label > span { color: var(--folio-marker); margin-inline-end: .35rem; }
+.folio-filter-list { display: grid; grid-template-columns: minmax(0,1fr); }
+#studyDialog .folio-filter-list button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem;
+  min-width: 0;
+  min-height: 2.45rem;
+  margin: 0;
+  padding: .38rem .45rem;
+  border: 0;
+  border-bottom: 1px solid var(--folio-line);
+  border-radius: 0;
+  color: var(--folio-muted);
+  background: none;
+  text-align: start;
+  font: 560 .825rem/1.45 var(--body-text, var(--font-ui));
+}
+#studyDialog .folio-filter-list button:hover, #studyDialog #studyFilter .btn:hover { background: var(--folio-paper); }
+#studyDialog .folio-filter-list button[aria-pressed="true"] {
+  color: var(--folio-ink);
+  font-weight: 720;
+  text-decoration: underline;
+  text-underline-offset: .23em;
+  background: var(--folio-paper);
+}
+#studyDialog .folio-filter-list b {
+  font: 660 .73rem/1.4 var(--folio-mono);
+  font-variant-numeric: tabular-nums;
+}
+#studyDialog #studyFilter .btn {
+  width: 100%;
+  justify-content: start;
+  margin: .7rem 0 0;
+  padding: .3rem .45rem;
+  color: var(--folio-pine);
+}
+#studyDialog #studyCard {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  padding: 1.55rem 0 1.75rem var(--folio-gutter);
+  margin-inline-start: calc(-1 * var(--folio-gutter));
+  overflow-wrap: anywhere;
+}
+#studyDialog .study-error {
+  grid-column: 2;
+  grid-row: 2;
+  margin: 0 0 1rem;
+  color: var(--folio-marker);
+  background: var(--folio-paper);
+}
+#studyDialog .study-error:empty { display: none; }
+#studyDialog .study-error:not(:empty) { border-radius: 0; border-inline-start: 2px solid var(--folio-marker); }
+#studyDialog .card-track {
+  display: grid;
+  grid-template-columns: auto minmax(2rem, 1fr) auto;
+  align-items: center;
+  gap: 1rem;
+  border-bottom: 1px solid var(--folio-line);
+  margin: 0;
+  padding: 0 0 .62rem;
+}
+.folio-page-number { color: var(--folio-muted); font: 670 .78rem/1.45 var(--folio-mono); }
+#studyDialog .card-track progress {
+  display: block;
+  width: 100%;
+  height: 2px;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--folio-line);
+  color: var(--folio-pine);
+}
+#studyDialog .card-track progress::-webkit-progress-bar { background: var(--folio-line); border-radius: 0; }
+#studyDialog .card-track progress::-webkit-progress-value { background: var(--folio-pine); border-radius: 0; }
+#studyDialog .card-track progress::-moz-progress-bar { background: var(--folio-pine); border-radius: 0; }
+#studyDialog .star-card {
+  min-height: 2.3rem;
+  padding: .25rem .48rem;
+  border-radius: 0;
+  color: var(--folio-muted);
+  font-size: .825rem;
+}
+#studyDialog .star-card[aria-pressed="true"] { color: var(--folio-marker); background: var(--folio-paper); }
+#studyDialog .card-origin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3rem .75rem;
+  margin: .55rem 0 1.45rem;
+  color: var(--folio-muted);
+  font-size: .82rem;
+}
+#studyDialog .card-origin > p { margin: 0; min-width: 0; }
+#studyDialog .folio-card-edit { display: flex; gap: .2rem; }
+#studyDialog .folio-card-edit .btn { color: var(--folio-muted); white-space: normal; }
+#studyDialog .folio-card-edit [data-study="remove"]:hover { color: var(--folio-marker); }
+#studyDialog .card-warn {
+  margin: 0 0 .95rem;
+  padding: .55rem .65rem;
+  border-inline-start: 2px solid var(--folio-marker);
+  color: var(--folio-marker);
+  background: var(--folio-paper);
+}
+.folio-kicker {
+  color: var(--folio-pine);
+  font: 670 .78rem/1.45 var(--folio-mono);
+  letter-spacing: .08em;
+}
+.folio-kicker > span {
+  color: var(--folio-marker);
+  margin-inline-end: .4rem;
+}
+#studyDialog :is(#studyCard > h3,.deck-complete h3) {
+  margin: .55rem 0 .75rem;
+  color: var(--folio-ink);
+  font: 650 clamp(1.55rem,3.1vw,2.45rem)/1.45 var(--folio-serif);
+  text-wrap: pretty;
+}
+#studyDialog :is(.folio-loading,.card-prompt,.deck-complete p) {
+  margin: .4rem 0 .85rem;
+  color: var(--folio-muted);
+  font-size: .9rem;
+  line-height: 1.7;
+}
+#studyDialog label.folio-field {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .2rem .85rem;
+  margin: 1rem 0 0;
+  color: var(--folio-ink);
+  font-size: .83rem;
+  font-weight: 650;
+}
+.folio-field small { color: var(--folio-muted); font-weight: 450; font-size: .76rem; }
+#studyDialog #studyCard textarea {
+  border: 1px solid var(--folio-line);
+  border-radius: 0;
+  background: var(--folio-paper);
+  color: var(--folio-ink);
+  margin: .45rem 0 0;
+  min-width: 0;
+  box-shadow: none;
+  resize: vertical;
+}
+#studyDialog #studyCard textarea::placeholder { color: var(--folio-muted); opacity: 1; }
+#studyDialog .deck-complete { text-align: start; padding: clamp(1.5rem, 7vh, 4rem) 0; }
+#studyDialog .deck-complete .folio-next {
+  border-top: 1px solid var(--folio-line);
+  padding-top: .85rem;
+  margin-top: 1rem;
+  font-family: var(--folio-mono);
+}
+#studyDialog .answer-key {
+  margin-top: 1.05rem;
+  border-block: 1px solid var(--folio-line);
+  padding: 1rem 0 .9rem;
+}
+#studyDialog .answer-key > strong {
+  display: block;
+  color: var(--folio-ink);
+  font: 650 clamp(1.05rem,2vh,1.28rem)/1.45 var(--folio-serif);
+  margin-top: .35rem;
+}
+#studyDialog .answer-key .prose { line-height: 1.85; }
+#studyDialog .answer-key .prose .katex-display { overflow: auto hidden; }
+#studyDialog .answer-key .card-sources {
+  padding-top: .9rem;
+  margin-block: .75rem .2rem;
+  border-top: 1px solid var(--folio-line);
+  align-items: start;
+}
+#studyDialog .card-sources > span {
+  flex-basis: 100%; color: var(--folio-muted); font-weight: 640;
+}
+#studyDialog .card-sources button { font-size: .82rem; min-height: 2.4rem; }
+#studyDialog .draft {
+  margin: .9rem 0 0;
+  padding: .65rem .8rem;
+  border-inline-start: 2px solid var(--folio-marker);
+  border-radius: 0;
+  background: var(--folio-paper);
+}
+#studyDialog .draft strong { color: var(--folio-marker); font-size: .82rem; }
+#studyDialog .draft p { color: var(--folio-ink); font-size: .91rem; line-height: 1.8; }
+#studyDialog .folio-notes { margin-top: .85rem; }
+#studyDialog #studyCard [data-study="save-note"] { color: var(--folio-pine); }
+#studyDialog .study-foot {
+  padding: .7rem clamp(1.25rem,3vw,2.4rem);
+  gap: .6rem;
+  border-top: 1px solid var(--folio-edge);
+  background: var(--folio-paper);
+}
+#studyDialog :is(.btn,.star-card) { border-radius: 0; }
+#studyDialog .btn-solid {
+  color: var(--folio-inverse);
+  background: var(--folio-pine);
+  border-color: var(--folio-pine);
+}
+#studyDialog .btn-solid:hover { text-decoration: underline; text-underline-offset: .2em; }
+#studyDialog .btn-line {
+  border-color: var(--folio-edge);
+  color: var(--folio-pine);
+  background: var(--folio-sheet);
+}
+#studyDialog .btn-line:hover { border-color: var(--folio-pine); background: var(--folio-paper); }
+#studyDialog .study-foot .btn {
+  min-height: 2.7rem;
+  padding: .46rem 1.1rem;
+  font-weight: 670;
+}
+#studyDialog .folio-shortcut {
+  color: var(--folio-muted);
+  font-size: .79rem;
+}
+.folio-shortcut kbd {
+  display: inline-block;
+  border: 1px solid var(--folio-line);
+  border-radius: 0;
+  margin-inline: .15rem;
+  padding-inline: .35rem;
+  font-family: var(--folio-mono);
+}
+:is(#studyDialog,#sourceDialog) :is(button, textarea):focus-visible {
+  outline: 2px solid var(--folio-marker);
+  outline-offset: 2px;
+}
+#studyDialog #studyCard textarea:focus-visible { border-color: var(--folio-edge); }
+#sourceDialog #sourceBody {
+  max-width: 100%;
+  padding: .9rem clamp(1.25rem,3vw,2.4rem) 1.6rem;
+  color: var(--folio-ink);
+  font: 500 1rem/1.85 var(--body-text, var(--font-ui));
+}
+#sourceDialog #sourceBody:has(img) { background: var(--folio-paper); }
+#sourceDialog #sourceBody img { border: 1px solid var(--folio-line); }
+
+@media (max-width: 740px) {
+  #studyDialog[open] {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    min-height: 0;
+    border: 0;
+  }
+  #studyDialog .study-head {
+    padding: .8rem 1.15rem .72rem;
+    padding-top: max(.8rem, env(safe-area-inset-top));
+    gap: .6rem;
+  }
+  #studyDialog .study-head h2 { font-size: 1.38rem; }
+  #studyDialog #deckKind { font-size: .68rem; letter-spacing: .02em; }
+  #studyDialog .study-main {
+    display: block;
+    padding: 0 1.15rem;
+  }
+  #studyDialog .study-main::before { display: none; }
+  #studyDialog #studyFilter {
+    position: static;
+    padding: .65rem 0 .3rem;
+  }
+  #studyDialog #studyFilter .folio-index-label {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+  #studyDialog .folio-filter-list {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0,1fr));
+    gap: .25rem;
+  }
+  #studyDialog .folio-filter-list button {
+    justify-content: center;
+    min-height: 2.45rem;
+    gap: .22rem;
+    padding-inline: .14rem;
+    font-size: .74rem;
+    overflow-wrap: anywhere;
+  }
+  #studyDialog .folio-filter-list b { font-size: .68rem; }
+  #studyDialog #studyFilter .btn {
+    width: auto;
+    min-height: 2.3rem;
+    padding-inline: .25rem;
+    margin-top: .25rem;
+  }
+  #studyDialog #studyCard {
+    margin: 0;
+    padding: .7rem 0 1.5rem;
+    border: 0;
+    min-height: 0;
+  }
+  #studyDialog :is(#studyCard > h3,.deck-complete h3) { font-size: clamp(1.36rem,5.5vw,1.75rem); }
+  #studyDialog .card-origin { margin-bottom: 1rem; }
+  #studyDialog .study-foot {
+    padding: .6rem 1.15rem max(.6rem,env(safe-area-inset-bottom));
+    gap: .5rem;
+  }
+  #studyDialog .study-foot .btn { flex: 1; min-width: 0; white-space: normal; min-height: 2.75rem; padding-inline: .38rem; }
+  #studyDialog .folio-shortcut { display: none; }
+}
+@media (max-width: 390px) {
+  #studyDialog :is(.study-head,.study-main,.study-foot) { padding-inline: .85rem; }
+  #studyDialog .study-head h2 { font-size: 1.23rem; }
+  #studyDialog #studyExport { font-size: .7rem; padding-inline: .3rem; white-space: nowrap; }
+  #studyDialog .card-track { gap: .55rem; }
+  #studyDialog .star-card { font-size: .78rem; }
+}
+@media (max-height: 640px) and (min-width: 741px) {
+  #studyDialog[open] { min-height: 0; height: calc(100dvh - 1.5rem); max-height: 100dvh; }
+  #studyDialog .study-head { padding-block: .75rem; }
+}

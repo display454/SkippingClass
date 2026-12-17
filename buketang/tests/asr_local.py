@@ -6,15 +6,14 @@
 """
 from __future__ import annotations
 
-import shutil
+import tempfile
 import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT.parent)]
 
-TMP = Path("C:/Windows/Temp/bt_asr_test")
 PASS, FAIL = [], []
 
 
@@ -44,11 +43,14 @@ def make_audio(dst: Path, seconds: int) -> Path:
 
 
 def main() -> None:
-    if TMP.exists():
-        shutil.rmtree(TMP)
+    with tempfile.TemporaryDirectory(prefix="bt_asr_test_") as folder:
+        run_fixture(Path(folder).resolve())
 
+
+def run_fixture(tmp: Path) -> None:
     import os
-    os.environ["BUKETANG_DATA_DIR"] = str(TMP)
+    os.environ["BUKETANG_DATA_DIR"] = str(tmp)
+    os.environ["BUKETANG_PEER_CONFIG"] = str(tmp / "no-peer-config.json")
 
     # 环境变量必须在 import config 之前生效
     for mod in [m for m in list(sys.modules) if m.startswith(("core", "shared"))]:
@@ -67,9 +69,8 @@ def main() -> None:
     check("支持时间戳", spec.supports_timestamps, True)
 
     print("\n[2/4] 准备音频")
-    TMP.mkdir(parents=True, exist_ok=True)
-    a1 = make_audio(TMP / "a1.wav", 60)
-    a2 = make_audio(TMP / "a2.wav", 45)
+    a1 = make_audio(tmp / "a1.wav", 60)
+    a2 = make_audio(tmp / "a2.wav", 45)
     print(f"  {a1.name} {a1.stat().st_size // 1024} KB / {a2.name} {a2.stat().st_size // 1024} KB")
 
     print("\n[3/4] 流水线转录（两段音频）")
@@ -97,12 +98,12 @@ def main() -> None:
 
     print("\n[4/4] 取消长任务")
     store2 = LessonStore(workers=1)
-    long_one = make_audio(TMP / "long.wav", 240)
+    long_one = make_audio(tmp / "long.wav", 240)
     l2 = store2.create("取消测试")
     lid2 = l2["id"]
 
-    # 必须先有讲义，否则流水线在第一步就报错，根本走不到转录
-    md = TMP / "lecture.md"
+    # 同时覆盖讲义解析和录音转录，全部在独立临时目录内执行。
+    md = tmp / "lecture.md"
     md.write_text("# 进程同步\n\n信号量、互斥量、管程。死锁的四个必要条件与银行家算法。\n"
                   "## 调度\n\nFCFS、SJF、时间片轮转、多级反馈队列。\n", encoding="utf-8")
     store2.add_material(lid2, "lecture.md", md)
@@ -133,7 +134,8 @@ def main() -> None:
     for f in FAIL:
         print("  -", f)
     print("-" * 46)
-    shutil.rmtree(TMP, ignore_errors=True)
+    store._pool.shutdown(wait=True)
+    store2._pool.shutdown(wait=True)
     sys.exit(1 if FAIL else 0)
 
 

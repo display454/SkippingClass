@@ -49,6 +49,10 @@ jobs:
         working-directory: buketang
         run: python tests/test_update.py
 
+      - name: 单一材料、练习记录与备份保护
+        working-directory: buketang
+        run: python tests/test_review.py
+
       - name: 离线数学与富文本安全
         run: node tools/test_richtext.cjs
 
@@ -63,7 +67,15 @@ jobs:
       - name: 新版真实浏览器验收
         if: matrix.python == '3.12'
         working-directory: buketang
-        run: python tests/ui_update.py
+        run: |
+          python tests/ui_update.py
+          python tests/ui_review.py
+          python tests/ui_check.py
+
+      - name: 转录工坊上传、预览与回听
+        if: matrix.python == '3.12'
+        working-directory: mp3-transcriber
+        run: python tests/ui_check.py
 
   # 发布链路：打三个包，再逐个解压、起服务、打接口
   package:
@@ -92,6 +104,3 @@ jobs:
             dist/*.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
-
-  # 说明：界面验收脚本（tests/ui_check.py）需要 Chrome/Edge，CI 里不跑，
-  # 本地改完前端请务必跑一遍：cd buketang && python tests/ui_check.py

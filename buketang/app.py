@@ -27,7 +27,7 @@ from shared.version import __version__
 from shared.local_security import install as install_security
 from shared.storage import write_json
 from shared import transcript as transcript_tools
-from core import memory
+from core import memory, review
 
 WEB_DIR = config.ROOT / "web"
 SHARED_WEB = config.ROOT.parent / "shared" / "web"
@@ -41,6 +41,7 @@ app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD
 app.config["JSON_AS_ASCII"] = False
 install_security(app)
+app.register_blueprint(review.bp)
 DATA_REQUEST_LOCK = threading.RLock()
 
 
@@ -96,7 +97,7 @@ def serialize(lesson: dict, detail: bool = False) -> dict:
         "stale": bool(lesson.get("stale")),
         "search_text": " ".join(x for x in needles if x),
         "materials": [
-            {k: v for k, v in m.items() if k != "pages"}
+            {k: v for k, v in m.items() if k not in ("pages", "path", "pdf_path")}
             for m in lesson.get("materials", [])
         ],
         "audios": [
@@ -114,6 +115,8 @@ def serialize(lesson: dict, detail: bool = False) -> dict:
         "history": [{"id": item["id"], "created": item.get("created", 0)} for item in lesson.get("history", [])],
         "duration": round(sum(a.get("duration", 0) for a in lesson.get("audios", [])), 1),
         "points": len(key_points),
+        "reviews": review.counts(lesson),
+        "review_error": bool(lesson.get("review_error")),
         "transcript_chars": len(lesson.get("transcript_text", "")),
         "last_usage": lesson.get("last_usage"),
     }
@@ -161,6 +164,7 @@ def health():
         "asr_inherited": config.asr_inherited(cfg),
         "office": os.name == "nt",
         "version": __version__,
+        "ffmpeg": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
     })
 
 
@@ -296,6 +300,8 @@ def update_course(course_id: str):
 
 @app.delete("/api/courses/<course_id>")
 def delete_course(course_id: str):
+    if SUMMARY_JOBS.get(course_id, {}).get("status") == "running":
+        return jsonify(ok=False, error="请等待课程汇总完成"), 409
     if any(item.get("status") in RUNNING_STATUS for item in lessons_of_course(course_id)):
         return jsonify(ok=False, error="请先停止课程中的运行任务"), 409
     moved = store.clear_course(course_id)
@@ -329,12 +335,12 @@ def _summary_worker(course_id: str) -> None:
         out_dir = config.DATA_DIR / "courses" / course_id / ("rev_" + uuid.uuid4().hex[:12])
         files = summarize.build_summary(course, lessons, out_dir,
                                        config.load().get("guide", {}))
-        job.update({"status": "done", "stage": "已生成"})
         course_store.courses.set_summary(course_id, {
             "files": files,
             "lessons": len([l for l in lessons if l.get("status") == "done"]),
             "generated": time.time(),
         })
+        job.update({"status": "done", "stage": "已生成"})
     except summarize.SummarizeError as exc:
         job.update({"status": "failed", "stage": "汇总失败", "error": str(exc)})
     except Exception as exc:  # noqa: BLE001
@@ -446,6 +452,8 @@ def get_lesson(lesson_id: str):
 
 @app.delete("/api/lessons/<lesson_id>")
 def delete_lesson(lesson_id: str):
+    if not store.get(lesson_id):
+        return jsonify(ok=False, error="课堂不存在"), 404
     store.delete(lesson_id)
     return jsonify({"ok": True})
 
@@ -469,6 +477,10 @@ def upload_materials(lesson_id: str):
             continue
         stored = store.files_dir(lesson_id) / f"{uuid.uuid4().hex}{ext}"
         f.save(str(stored))
+        if not stored.stat().st_size:
+            stored.unlink(missing_ok=True)
+            rejected.append({"name": name, "reason": "讲义为空"})
+            continue
         mat = store.add_material(lesson_id, name, stored)
         added.append(mat["id"])
 
@@ -503,6 +515,13 @@ def upload_audios(lesson_id: str):
         added.append(item["id"])
 
     return jsonify({"ok": True, "added": added, "rejected": rejected})
+
+
+@app.post("/api/lessons/<lesson_id>/materials/<material_id>/retry")
+def retry_material(lesson_id: str, material_id: str):
+    if not store.retry_material(lesson_id, material_id):
+        return jsonify(ok=False, error="讲义不存在或当前无需重试"), 409
+    return jsonify(ok=True)
 
 
 @app.delete("/api/lessons/<lesson_id>/materials/<material_id>")
@@ -545,15 +564,16 @@ def run_lesson(lesson_id: str):
     if not config.llm_ready(cfg):
         return jsonify({
             "ok": False,
-            "error": "还没有配置大模型。请点右上角「设置」填写 API Key 与模型名。",
+            "error": "还没有配置大模型。请打开「设置」选择本机或云端模型。",
         }), 400
 
     asr = config.asr_config(cfg)
-    if not lesson.get("transcript") and not config.asr_ready(asr):
+    if not lesson.get("audios") and not lesson.get("materials"):
+        return jsonify(ok=False, error="请先导入讲义或录音，至少需要一种材料"), 400
+    if lesson.get("audios") and not lesson.get("transcript") and not config.asr_ready(asr):
         return jsonify({
             "ok": False,
-            "error": "语音引擎还没配好：转录用的是「语音转录工坊」里的引擎设置，"
-                     "去那边把 API Key 填上，这里会自动生效。",
+            "error": "语音引擎还没配好，请打开「设置 → 语音引擎」下载本地模型或填写云端凭证。",
         }), 400
 
     if lesson["status"] in ("parsing", "transcribing", "analyzing", "rendering"):
@@ -613,6 +633,10 @@ def stage_lesson(lesson_id: str):
     if not lesson:
         return jsonify(ok=False, error="课堂不存在"), 404
     mode = {"transcribe": "transcribe", "preprocess": "clean", "export": "export", "recognize": "vision"}[request.path.rsplit("/", 1)[1]]
+    if mode in ("transcribe", "clean") and not lesson.get("audios"):
+        return jsonify(ok=False, error="请先导入课堂录音"), 400
+    if mode == "export" and not lesson.get("analysis"):
+        return jsonify(ok=False, error="请先生成复习指导"), 400
     if mode == "vision":
         pages = (request.get_json(silent=True) or {}).get("pages", [])
         if not isinstance(pages, list) or not pages or len(pages) > 6 or any(type(page) is not int or page < 1 for page in pages):
@@ -716,7 +740,7 @@ def cache_external_image(lesson_id: str):
         return jsonify(ok=False, error=f"缓存失败：{type(exc).__name__}"), 400
     for image in found:
         image["cached_name"] = path.name
-    store.update(lesson_id, analysis=analysis, stale=True)
+    store.update(lesson_id, analysis=analysis)
     return jsonify(ok=True, message="已缓存，重新导出后纳入离线稿")
 
 
@@ -737,7 +761,7 @@ def add_external_image(lesson_id: str):
     if len(images) >= 3:
         return jsonify(ok=False, error="每个考点最多三张外部配图"), 400
     images.append({"url": url, "caption": str(data.get("caption", "辅助图片"))[:200]})
-    store.update(lesson_id, analysis=analysis, stale=True)
+    store.update(lesson_id, analysis=analysis)
     return jsonify(ok=True, message="已添加，重新导出后显示在指导中")
 
 
@@ -815,7 +839,9 @@ def backup():
     include_secrets = request.args.get("secrets") == "1"
     cfg = config.load() if include_secrets else _stripped_config()
 
-    if any(l.get("status") in RUNNING_STATUS or any(m.get("status") == "pending" for m in l.get("materials", [])) for l in store.all()):
+    if any(j.get("status") == "running" for j in SUMMARY_JOBS.values()) or any(
+            l.get("status") in RUNNING_STATUS or any(m.get("status") == "pending" for m in l.get("materials", []))
+            for l in store.all()):
         return jsonify(ok=False, error="请等待运行任务结束后再备份"), 409
     handle = tempfile.NamedTemporaryFile(prefix="buketang_backup_", suffix=".zip", delete=False)
     archive_path = Path(handle.name)

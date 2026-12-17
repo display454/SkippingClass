@@ -38,7 +38,7 @@ USER_TEMPLATE = """## 课程讲义（按页标注，页码用于回溯截图）
 
 ## 任务
 
-结合上面两份材料，输出一份课程分析 JSON，结构如下：
+只根据实际提供的材料，输出一份课程分析 JSON。只有讲义时不推断老师的口头强调或录音时间，emphasis 为空；只有录音时所有页码为空，不得虚构讲义。结构如下：
 
 {{
   "topic": "本节课主题，不超过 20 字",
@@ -165,6 +165,15 @@ class CourseContext:
                 pending += ("\n" if pending else "") + piece
         if pending:
             transcript.append(pending)
+        # Pack consecutive short pages before matching transcript chunks.
+        # A 100-slide deck should not trigger 100 model calls just because it is paginated.
+        packed = []
+        for part in materials:
+            if packed and len(packed[-1]) + len(part) + 2 <= half:
+                packed[-1] += "\n\n" + part
+            else:
+                packed.append(part)
+        materials = packed
         if not materials:
             return [("", value) for value in transcript] or [("", "")]
         if not transcript:
@@ -226,6 +235,14 @@ def analyze(materials: list[dict], transcript_text: str, client: LLMClient,
     if on_progress:
         on_progress("核对全部分析范围", 88)
     output = _normalize(_merge_results(results), ctx, single=len(chunks) == 1)
+    if not transcript_text.strip():
+        output["emphasis"] = []
+        for point in output["key_points"]:
+            point["timestamp"] = ""
+            for formula in point["formulas"]:
+                formula["timestamp"] = ""
+                if not formula["pages"]:
+                    formula["needs_review"] = True
     output["stats"].update({"chunks_total": len(chunks), "chunks_complete": len(results), "complete": True})
     return output
 

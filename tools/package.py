@@ -47,12 +47,14 @@ SKIP_DIRS = {
 SKIP_FILES = {".DS_Store", "Thumbs.db"}
 SKIP_EXT = {".pyc", ".pyo", ".log", ".zip"}
 
-COMMON_FILES = ["README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", ".gitignore", "docs/UPGRADE_v1.1.0.md"]
+COMMON_FILES = ["README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", ".gitignore", "docs/UPGRADE_v1.1.0.md", "docs/UPGRADE_v1.2.0.md", "docs/REVIEW_RESEARCH.md", "docs/EDITORIAL_DESIGN.md"]
 
 
 def wanted(path: Path) -> bool:
     rel = path.relative_to(ROOT)
     if any(part in SKIP_DIRS for part in rel.parts):
+        return False
+    if path.is_symlink() or path.name.startswith(".env"):
         return False
     if path.name in SKIP_FILES or path.suffix.lower() in SKIP_EXT:
         return False
@@ -182,7 +184,7 @@ def build_single(app: str, out: Path) -> Path:
         if readme.exists():
             add_text(zf, standalone(readme.read_text(encoding="utf-8"), app), f"{top}/README.md")
             n += 1
-        for f in ("LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "docs/UPGRADE_v1.1.0.md"):
+        for f in ("LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "docs/UPGRADE_v1.1.0.md", "docs/UPGRADE_v1.2.0.md", "docs/REVIEW_RESEARCH.md", "docs/EDITORIAL_DESIGN.md"):
             src = ROOT / f
             if src.exists():
                 add_file(zf, src, f"{top}/{f}")
