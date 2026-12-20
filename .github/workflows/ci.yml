@@ -53,6 +53,12 @@ jobs:
         working-directory: buketang
         run: python tests/test_review.py
 
+      - name: 真题导入、课程关联与笔记图解
+        working-directory: buketang
+        run: |
+          python tests/test_exams.py
+          python tests/test_note_visuals.py
+
       - name: 离线数学与富文本安全
         run: node tools/test_richtext.cjs
 
@@ -70,6 +76,7 @@ jobs:
         run: |
           python tests/ui_update.py
           python tests/ui_review.py
+          python tests/ui_learning.py
           python tests/ui_check.py
 
       - name: 转录工坊上传、预览与回听

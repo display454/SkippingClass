@@ -1,8 +1,8 @@
 # 不听课 · SkippingClass
 
-本地候选版 **v1.2.0-rc.2**（杂志式复习工作台）。支持只用讲义、只用录音，或两者结合。复习时可以直接自测、只练错点、回到讲义或原声核对。不使用密钥也能写卡片、复习已有指导。
+**v1.2.0** 支持只用讲义、只用录音，或两者结合。复习时可以直接自测、只练错点、回到讲义或原声核对，也能用历年真题查看同课程考点。手写卡片、复习已有指导和真题文字匹配无需模型密钥。
 
-[新版使用与升级](docs/UPGRADE_v1.2.0.md) · [需求与产品调研](docs/REVIEW_RESEARCH.md) · [前端设计规范](docs/EDITORIAL_DESIGN.md) · [上一版说明](docs/UPGRADE_v1.1.0.md)。正式发布情况以 Releases 为准。
+[使用与升级](docs/UPGRADE_v1.2.0.md) · [课程串讲、图解与真题](docs/COURSE_LEARNING.md) · [需求与产品调研](docs/REVIEW_RESEARCH.md) · [前端设计规范](docs/EDITORIAL_DESIGN.md) · [v1.1 说明](docs/UPGRADE_v1.1.0.md)
 
 两个在**自己电脑上跑**的小应用，一套共用的语音识别层。都只监听 `127.0.0.1`，不联网也能用（端侧模式）。
 
@@ -30,15 +30,15 @@
 
 Windows 在根目录双击 `start-buketang.bat`，无需下载另一个版本。上次的课程和资料沿用原目录；若旧程序还在运行，请先关闭再重启。已有课堂可点「写一张卡」或「课堂自测」；没有数据时，可先试做三张计算机网络示例卡。
 
-### 方式 A：下载公开发布包（可能不是本候选版）
+### 方式 A：下载公开发布包
 
 到 [Releases](https://github.com/display454/SkippingClass/releases/latest) 下载对应 zip，解压后双击启动：
 
 | 下载 | 内容 |
 |---|---|
-| `tingke-suite-v1.0.0.zip` | 两个应用 + 共用层，一份 `.venv` 跑两个 |
-| `buketang-v1.0.0.zip` | 只要「不听课」（含 `shared/`，独立可跑） |
-| `mp3-transcriber-v1.0.0.zip` | 只要「语音转录工坊」（含 `shared/`，独立可跑） |
+| `tingke-suite-v1.2.0.zip` | 两个应用 + 共用层，一份 `.venv` 跑两个 |
+| `buketang-v1.2.0.zip` | 只要「不听课」（含 `shared/`，独立可跑） |
+| `mp3-transcriber-v1.2.0.zip` | 只要「语音转录工坊」（含 `shared/`，独立可跑） |
 
 **Windows**：解压后双击 `start-buketang.bat` 或 `start-transcriber.bat`
 
@@ -181,8 +181,11 @@ python tests/e2e_offline.py     # 离线全链路：造讲义 + 静音音频 + �
 python tests/test_integrity.py  # 备份跨系统迁移、恢复回滚、配置继承和分段边界
 python tests/test_update.py     # 净化稿、凭证保护、版本、记忆、Word 公式与表格
 python tests/test_review.py     # 单一资料、练习、自测冲突、损坏保护与恢复
+python tests/test_exams.py      # 真题格式、原题定位与考点匹配
+python tests/test_note_visuals.py # 笔记图解与配图配置
 python tests/ui_update.py       # 新版真实浏览器交互
 python tests/ui_review.py       # 自测、检索、来源、迟到响应与窄屏
+python tests/ui_learning.py     # 真题导入、课程串讲、自测卡与图解
 python tests/ui_check.py        # 98 项交互验收（自动起服务、自动造演示数据）
 python tests/asr_local.py       # 14 项端侧转写（需已下载 SenseVoice 模型）
 
@@ -219,7 +222,7 @@ python tests/shots.py http://127.0.0.1:8759/ assets/screenshots
 
 ## 六、版本
 
-当前源码 **v1.2.0-rc.2**。更新记录见 [CHANGELOG.md](CHANGELOG.md)，版本号单一来源在 `shared/version.py`，两个应用的页脚和 `/api/health` 都读它。
+当前源码 **v1.2.0**。更新记录见 [CHANGELOG.md](CHANGELOG.md)，两个应用的页脚和 `/api/health` 都读取 `shared/version.py` 中的版本号。
 
 ---
 

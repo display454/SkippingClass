@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+from .note_visuals import normalize_visuals
+
 
 def validate_review(progress: dict) -> None:
     """Do not overwrite a partial or malformed file on the next successful grade."""
@@ -75,6 +77,11 @@ def prepare_restore(root: Path, destination: Path) -> None:
         lesson = read_json(path)
         if not isinstance(lesson, dict) or identifier(lesson.get("id")) != path.parent.name:
             raise ValueError("备份中的课堂数据无效")
+        visual_path = path.with_name("note-visuals.json")
+        if visual_path.exists():
+            if visual_path.stat().st_size > 131072:
+                raise ValueError("备份中的图解数据过大")
+            normalize_visuals(read_json(visual_path))
         review_path = path.with_name("review.json")
         if review_path.exists():
             validate_review(read_json(review_path))
@@ -107,6 +114,23 @@ def prepare_restore(root: Path, destination: Path) -> None:
             if not isinstance(course, dict):
                 raise ValueError("备份中的课程数据无效")
             cid = identifier(course.get("id"))
+            paper_file = root / "courses" / cid / "past-papers.json"
+            if paper_file.exists():
+                if paper_file.stat().st_size > 32 * 1024 * 1024:
+                    raise ValueError("备份中的真题数据过大")
+                papers = read_json(paper_file)
+                if not isinstance(papers, list) or len(papers) > 20:
+                    raise ValueError("备份中的真题清单无效")
+                for paper in papers:
+                    if (not isinstance(paper, dict) or not re.fullmatch(r"[a-f0-9]{64}", str(paper.get("id", "")))
+                            or not isinstance(paper.get("title"), str) or len(paper["title"]) > 160
+                            or not isinstance(paper.get("questions"), list) or len(paper["questions"]) > 400):
+                        raise ValueError("备份中的真题记录无效")
+                    for question in paper["questions"]:
+                        if (not isinstance(question, dict) or not isinstance(question.get("id"), str)
+                                or not isinstance(question.get("text"), str) or len(question["text"]) > 8000
+                                or not isinstance(question.get("number"), str)):
+                            raise ValueError("备份中的题目记录无效")
             summary = course.get("summary")
             if summary:
                 if not isinstance(summary, dict):

@@ -27,7 +27,7 @@ from shared.version import __version__
 from shared.local_security import install as install_security
 from shared.storage import write_json
 from shared import transcript as transcript_tools
-from core import memory, review
+from core import learning, memory, review
 
 WEB_DIR = config.ROOT / "web"
 SHARED_WEB = config.ROOT.parent / "shared" / "web"
@@ -42,6 +42,7 @@ app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD
 app.config["JSON_AS_ASCII"] = False
 install_security(app)
 app.register_blueprint(review.bp)
+app.register_blueprint(learning.bp)
 DATA_REQUEST_LOCK = threading.RLock()
 
 

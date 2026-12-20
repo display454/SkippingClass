@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/static/studio.css">
 <link rel="stylesheet" href="/static/desk.css">
 <link rel="stylesheet" href="/static/study-editorial.css">
+<link rel="stylesheet" href="/static/learning.css">
 <script src="/static/theme.js"></script>
 <script src="/static/security.js"></script>
 <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
@@ -271,6 +272,7 @@
         <p id="revisionHint" class="hint hidden">正在阅读历史版本。自测使用当前指导；历史稿的页码不与现有讲义强行关联。</p>
         <article class="prose" id="resultBody"></article>
       </section>
+      <section id="lessonLearning" aria-label="课堂笔记扩展"></section>
     </div>
 
     <div class="course-view hidden" id="courseView">
@@ -306,6 +308,7 @@
         <div class="desk-section-head"><h3>这门课下的课堂</h3><span lang="en" aria-hidden="true">LECTURE INDEX</span></div>
         <div id="courseLessons"></div>
       </section>
+      <section id="courseLearning" aria-label="课程知识和往年真题"></section>
 
       <section class="panel course-memory">
         <details id="batchImport"><summary>批量导入本课程的讲义与录音</summary>
@@ -501,6 +504,8 @@
 </dialog>
 <script src="/static/study.js"></script>
 <script src="/static/studio.js"></script>
+<script src="/static/learning-visuals.js"></script>
+<script src="/static/learning.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

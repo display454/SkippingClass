@@ -349,6 +349,7 @@ function showWelcome() {
   state.navigation++;
   Studio.reset();
   state.view = 'welcome';
+  CourseLearning.reset('lesson');
   state.lesson = null;
   state.course = null;
   $('#welcome').classList.remove('hidden');
@@ -444,6 +445,7 @@ function renderDetail() {
   renderTranscript();
   renderTree();
   Studio.enter(l);
+  CourseLearning.lesson(l);
 }
 
 /* 转录全文：默认收起，展开时才去取，长课堂也不会拖慢首屏 */
@@ -874,6 +876,7 @@ async function openCourse(id, silent = false) {
   Studio.reset();
   if (state.view !== 'course' || state.course?.id !== id) {
     stopSumPolling();
+    CourseLearning.reset("course");
     $('#sumPanel').classList.add('hidden');
     $('#sumError').classList.add('hidden');
     $('#sumBar').classList.remove('fail');
@@ -886,6 +889,7 @@ async function openCourse(id, silent = false) {
       $('#batchProgress').textContent = '';
     }
   }
+  if (state.lesson) CourseLearning.reset("lesson");
   state.course = course;
   state.lesson = null;
   showCourseView();
@@ -900,6 +904,7 @@ function renderCourseView() {
   if (!c) return;
 
   $('#courseName').textContent = c.name;
+  CourseLearning.course(c);
   $('#memoryEnabled').checked = c.memory_enabled !== false;
   if (document.activeElement !== $('#memoryNotes')) $('#memoryNotes').value = c.memory_notes || '';
   $('#memorySources').classList.add('hidden');
@@ -1653,8 +1658,8 @@ function bind() {
     const ok = await confirmDialog(
       `删除课程「${c.name}」？`,
       n
-        ? `这门课下的 ${n} 堂课不会被删除，会回到「未分类」，之后随时能再归到别的课程。`
-        : '这门课下还没有课堂，删除后不可恢复。',
+        ? `这门课下的 ${n} 堂课不会被删除，会回到「未分类」，之后随时能再归到别的课程。本课程的往年真题将不再显示。`
+        : '删除后不可恢复，这门课程的往年真题将不再显示。',
       '删除课程'
     );
     if (!ok) return;

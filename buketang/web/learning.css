@@ -1,0 +1,16 @@
+.learning-panel { margin: 1rem 0; border: 1px solid var(--ed-rule); background: var(--ed-sheet); color: var(--ed-ink); }
+.learning-panel > summary, .learning-entry > summary { cursor: pointer; padding: .75rem .9rem; font-weight: 580; overflow-wrap: anywhere; }
+.learning-panel > summary { font-family: var(--ed-serif); font-size: 1.12rem; }
+.learning-body { padding: .15rem .85rem .9rem; min-inline-size: 0; }
+.learning-body > .hint { margin: .35rem 0 .7rem; }
+.learning-grid { display: grid; gap: .4rem; }
+.learning-entry { border-top: 1px solid var(--ed-rule); min-inline-size: 0; }
+.learning-entry > summary { padding-inline: .25rem; }
+.learning-evidence { margin: .25rem .2rem .7rem; padding: .65rem .7rem; border-inline-start: 2px solid var(--ed-rule-strong); overflow-wrap: anywhere; }
+.learning-evidence p { line-height: 1.55; white-space: pre-line; margin: .3rem 0; }
+.learning-inputs, .learning-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .7rem; margin: .4rem 0; }
+.learning-controls .btn { white-space: normal; height: auto; text-align: left; }
+.learning-inputs input { min-inline-size: 0; max-inline-size: 100%; padding: .35rem; background: var(--ed-paper); color: var(--ed-ink); border: 1px solid var(--ed-rule-strong); }
+.learning-inputs input[type=number] { inline-size: 8rem; }
+.learning-panel :focus-visible { outline: 2px solid var(--ed-marker); outline-offset: 2px; }
+@media (max-width: 480px) { .learning-body { padding-inline: .65rem; } }

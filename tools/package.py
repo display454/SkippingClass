@@ -47,7 +47,10 @@ SKIP_DIRS = {
 SKIP_FILES = {".DS_Store", "Thumbs.db"}
 SKIP_EXT = {".pyc", ".pyo", ".log", ".zip"}
 
-COMMON_FILES = ["README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", ".gitignore", "docs/UPGRADE_v1.1.0.md", "docs/UPGRADE_v1.2.0.md", "docs/REVIEW_RESEARCH.md", "docs/EDITORIAL_DESIGN.md"]
+SUPPORT_FILES = ["LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "docs/UPGRADE_v1.1.0.md",
+                 "docs/UPGRADE_v1.2.0.md", "docs/REVIEW_RESEARCH.md", "docs/EDITORIAL_DESIGN.md",
+                 "docs/COURSE_LEARNING.md"]
+COMMON_FILES = ["README.md", ".gitignore", *SUPPORT_FILES]
 
 
 def wanted(path: Path) -> bool:
@@ -184,7 +187,7 @@ def build_single(app: str, out: Path) -> Path:
         if readme.exists():
             add_text(zf, standalone(readme.read_text(encoding="utf-8"), app), f"{top}/README.md")
             n += 1
-        for f in ("LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", "docs/UPGRADE_v1.1.0.md", "docs/UPGRADE_v1.2.0.md", "docs/REVIEW_RESEARCH.md", "docs/EDITORIAL_DESIGN.md"):
+        for f in SUPPORT_FILES:
             src = ROOT / f
             if src.exists():
                 add_file(zf, src, f"{top}/{f}")

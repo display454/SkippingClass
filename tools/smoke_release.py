@@ -177,7 +177,8 @@ def smoke(zip_path: Path) -> None:
             if name == "buketang":
                 status, body = fetch(f"{base}/api/review")
                 check("可读取空白自测队列", status == 200 and b'"cards":[]' in body.replace(b" ", b""), True)
-                for asset in ("study.js", "studio.js", "studio.css", "desk.css", "study-editorial.css", "richtext.js", "vendor/katex/katex.min.js", "vendor/katex/katex.min.css",
+                for asset in ("study.js", "studio.js", "studio.css", "desk.css", "study-editorial.css",
+                              "learning.js", "learning-visuals.js", "learning.css", "richtext.js", "vendor/katex/katex.min.js", "vendor/katex/katex.min.css",
                               "vendor/katex/fonts/KaTeX_Main-Regular.woff2", "vendor/markdown-it/markdown-it.min.js"):
                     status, _ = fetch(f"{base}/static/{asset}")
                     check(f"{name} 离线资源 {asset}", status, 200)

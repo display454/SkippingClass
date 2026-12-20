@@ -244,7 +244,14 @@ class ReviewTests(unittest.TestCase):
                 self.assertEqual(self.client.patch(card_route, json=item).status_code, 400)
 
     def test_backup_restores_sidecar_and_rejects_bad_sidecar_before_replacing_data(self):
-        lesson = self.lesson(points=[self.point()])
+        course = self.server.course_store.courses.create("网络")
+        lesson = self.lesson(course, points=[self.point()])
+        papers_url = "/api/courses/" + course["id"] + "/papers"
+        self.assertEqual(self.client.post(papers_url, data={"file": (io.BytesIO(b"1. Explain CRC."), "exam.txt")}).status_code, 201)
+        visuals_url = self.base(lesson) + "/learning"
+        visual_version = self.client.get(visuals_url).json["visual_version"]
+        visuals = [{"kind": "flow", "title": "CRC", "steps": ["发送端", "接收端"]}]
+        self.assertEqual(self.client.put(visuals_url + "/visuals", json={"version": visual_version, "items": visuals}).status_code, 200)
         self.assertEqual(self.make_manual(lesson).status_code, 200)
         manual = self.deck(lesson)[1]
         progress = self.write(lesson, manual, note="backup fixture", grade="again")
@@ -267,6 +274,9 @@ class ReviewTests(unittest.TestCase):
         card = self.deck(lesson)[1]
         self.assertTrue(card["manual"])
         self.assertEqual(card["progress"]["note"], "backup fixture")
+        self.assertEqual(self.client.get(visuals_url).json["visuals"], visuals)
+        report = self.client.get("/api/courses/" + course["id"] + "/learning").json["report"]
+        self.assertEqual(report["matched_question_count"], 1)
 
     def test_corrupted_sidecar_visible_and_not_overwritten(self):
         lesson = self.lesson(points=[self.point()])
