@@ -1,20 +1,24 @@
 # 不听课 · SkippingClass
 
+**v1.2.0** 支持只用讲义、只用录音，或两者结合。复习时可以直接自测、只练错点、回到讲义或原声核对，也能用历年真题查看同课程考点。手写卡片、复习已有指导和真题文字匹配无需模型密钥。
+
+[使用与升级](docs/UPGRADE_v1.2.0.md) · [课程串讲、图解与真题](docs/COURSE_LEARNING.md) · [需求与产品调研](docs/REVIEW_RESEARCH.md) · [前端设计规范](docs/EDITORIAL_DESIGN.md) · [v1.1 说明](docs/UPGRADE_v1.1.0.md)
+
 两个在**自己电脑上跑**的小应用，一套共用的语音识别层。都只监听 `127.0.0.1`，不联网也能用（端侧模式）。
 
 | 应用 | 一句话 | 端口 |
 |---|---|---|
-| **[不听课](buketang/)** | 讲义 + 课堂录音 → **考前复习指导**（极限版 / 详细版 / 期末总复习） | 8759 |
+| **[不听课](buketang/)** | 讲义或课堂录音 → **复习指导与自测**（极限版 / 详细版 / 期末总复习） | 8759 |
 | **[语音转录工坊](mp3-transcriber/)** | 任意录音 → **Markdown / Word / 纯文本**，带分句时间轴 | 8756 |
 
 前者回答「这门课到底要背什么」，后者回答「这段录音说了什么」。两个都需要把语音变成文字，所以底层是同一个 `shared/asr`——一个 provider 层，五家引擎（本地 SenseVoice、火山豆包、OpenAI Whisper 系、阿里云百炼、本地 faster-whisper）。
 
-![不听课](buketang/assets/screenshots/main.png)
+![不听课 · 单课复习（演示数据）](buketang/assets/screenshots/guide-v12.png)
 
 <details>
 <summary>语音转录工坊</summary>
 
-![语音转录工坊](mp3-transcriber/assets/screenshots/main.png)
+![语音转录工坊 · 搜索与回听（演示数据）](mp3-transcriber/assets/screenshots/timeline-v12.png)
 
 </details>
 
@@ -22,15 +26,19 @@
 
 ## 一、快速开始
 
-### 方式 A：下载发布包（推荐给使用者）
+### 已有这份源码
+
+Windows 在根目录双击 `start-buketang.bat`，无需下载另一个版本。上次的课程和资料沿用原目录；若旧程序还在运行，请先关闭再重启。已有课堂可点「写一张卡」或「课堂自测」；没有数据时，可先试做三张计算机网络示例卡。
+
+### 方式 A：下载公开发布包
 
 到 [Releases](https://github.com/display454/SkippingClass/releases/latest) 下载对应 zip，解压后双击启动：
 
 | 下载 | 内容 |
 |---|---|
-| `tingke-suite-v1.0.0.zip` | 两个应用 + 共用层，一份 `.venv` 跑两个 |
-| `buketang-v1.0.0.zip` | 只要「不听课」（含 `shared/`，独立可跑） |
-| `mp3-transcriber-v1.0.0.zip` | 只要「语音转录工坊」（含 `shared/`，独立可跑） |
+| `tingke-suite-v1.2.0.zip` | 两个应用 + 共用层，一份 `.venv` 跑两个 |
+| `buketang-v1.2.0.zip` | 只要「不听课」（含 `shared/`，独立可跑） |
+| `mp3-transcriber-v1.2.0.zip` | 只要「语音转录工坊」（含 `shared/`，独立可跑） |
 
 **Windows**：解压后双击 `start-buketang.bat` 或 `start-transcriber.bat`
 
@@ -39,7 +47,7 @@
 chmod +x start-buketang.sh && ./start-buketang.sh
 ```
 
-首次启动会自建虚拟环境、装依赖（几分钟），之后秒开。浏览器会自动打开。
+首次启动会自建虚拟环境、安装依赖，耗时取决于网络。浏览器会自动打开。
 
 ### 方式 B：克隆仓库
 
@@ -65,9 +73,10 @@ FFmpeg 有没有装好，页面上会直接显示，不用猜。
 |---|---|
 | 录音转文字 | **本地 SenseVoice**：点一次「下载模型」（230MB），之后纯 CPU、免费、离线 |
 | 讲义 → 复习指导 | 一个 OpenAI 兼容的大模型 Key（DeepSeek / 通义 / Kimi 都行），或本机 **Ollama** |
-| 只想看看界面 | 「演示模式」，不联网、不花钱，产物结构真实 |
+| 现成考点自测、手写卡 | 不需要密钥或模型，记录存本机 |
+| 只想看看界面 | 不听课的「试做 3 张示例卡」或工坊「演示模式」，不调用识别或文本模型 |
 
-全端侧组合（SenseVoice + Ollama）：**一个字都不出本机**。
+使用 SenseVoice + 本机 Ollama，且不启用云端视觉模型或加载外链图片时，录音与讲义内容可留在本机处理。
 
 ---
 
@@ -75,11 +84,15 @@ FFmpeg 有没有装好，页面上会直接显示，不用猜。
 
 ### 不听课
 
-把一节课的讲义和录音一起丢进去，AI 对照两边，整理出考前真正要背的东西。
+导入讲义或录音，也可以结合两者。生成后，从阅读切到回忆，再对照原页或逐字稿核对。
 
-- **极限版**：只留 ★★★★ 以上的必背考点，一条一句，明天就考也能看完
-- **详细版**：全部考点 + 课程脉络 + 考点预测 + 易错点 + 老师原话 + 拓展，**每个知识点旁边配讲义原始页面截图**
+- **极限版**：优先列出高重要度考点，适合快速回顾
+- **详细版**：全部考点 + 课程脉络 + 考点预测 + 易错点 + 老师原话 + 拓展，有可核对的来源时提供讲义页码或必要截图
 - **期末总复习**：几堂课归到一门课下，跨课去重，按「出现在几堂课里」排序
+
+- **今日复习**：按单课、整门课或所有课程练习；先答后看，按自评安排错点和到期卡，可导出带笔记的练习单。
+
+![自测 · 对照答案和来源（演示数据）](buketang/assets/screenshots/study-v12.png)
 
 细节都在 [buketang/README.md](buketang/README.md)。
 
@@ -87,10 +100,10 @@ FFmpeg 有没有装好，页面上会直接显示，不用猜。
 
 把音频拖进浏览器，选一家引擎，导出 Markdown / Word / TXT，带分句时间轴。
 
-- 长音频自动切分并发提交，1 小时录音也稳
+- 长音频自动切分并发提交，按任务名、状态筛选
 - 按引擎能力自动收缩分段长度（百炼 10 分钟、Whisper 23 分钟……不会白跑一趟被拒）
 - 无时间戳的引擎会标注「时间估算」，不假装精确
-- 结果页「阅读 / 原文」双视图，一键复制全文
+- 结果页可搜索文字、点击时间戳回听、调速或继续上次的位置
 
 细节都在 [mp3-transcriber/README.md](mp3-transcriber/README.md)。
 
@@ -150,9 +163,9 @@ SkippingClass/
 
 - 两个服务都只监听 `127.0.0.1`，同局域网的其他机器访问不到
 - 讲义、录音、生成结果全部落在本机 `data/` 目录
-- 语音：默认可以走端侧 SenseVoice；只有你主动选云端引擎时音频才会传给那一家
-- 文本：只有你主动配了大模型 Key 才会把讲义内容发出去；Ollama 则是本机推理
-- Key 只写入本机 `data/config.json`，页面显示掩码；备份包默认剥离 Key
+- 语音：导入前检查当前或继承的引擎。本地 SenseVoice 可在电脑上识别；云端语音引擎会接收录音。
+- 文本：分析和筛选会将材料文本与已启用的上下文发到所选端点。仅使用本地模型时请确认地址；选页视觉识别与加载外链图片另计。
+- Key 只写入本机 `data/config.json`，配置接口只返回是否已保存；备份默认剥离 Key，恢复不导入连接设置
 - 没有任何统计、上报、遥测
 
 ---
@@ -166,20 +179,27 @@ SkippingClass/
 cd buketang
 python tests/e2e_offline.py     # 离线全链路：造讲义 + 静音音频 + 伪造模型返回
 python tests/test_integrity.py  # 备份跨系统迁移、恢复回滚、配置继承和分段边界
+python tests/test_update.py     # 净化稿、凭证保护、版本、记忆、Word 公式与表格
+python tests/test_review.py     # 单一资料、练习、自测冲突、损坏保护与恢复
+python tests/test_exams.py      # 真题格式、原题定位与考点匹配
+python tests/test_note_visuals.py # 笔记图解与配图配置
+python tests/ui_update.py       # 新版真实浏览器交互
+python tests/ui_review.py       # 自测、检索、来源、迟到响应与窄屏
+python tests/ui_learning.py     # 真题导入、课程串讲、自测卡与图解
 python tests/ui_check.py        # 98 项交互验收（自动起服务、自动造演示数据）
 python tests/asr_local.py       # 14 项端侧转写（需已下载 SenseVoice 模型）
 
 # 语音转录工坊
-cd mp3-transcriber
+cd ../mp3-transcriber
 python tests/selftest.py        # 演示模式跑完整链路
-python tests/ui_check.py        # 46 项交互验收（自动起服务、自动上传音频）
+python tests/ui_check.py        # 62 项交互验收（自动起服务、自动上传音频）
 ```
 
 `ui_check.py` 是自给自足的：生成演示数据 → 起临时服务 → 无头浏览器点一遍 → 关掉收拾干净，**不会碰你 `data/` 里的真实课堂**。
 
 界面验收需要 Chrome / Edge / Chromium 之一（自动探测，也可以用 `CHROME_PATH` 指定），另需 `pip install websocket-client`。
 
-推上去之后 GitHub Actions 会替你跑不需要浏览器的部分（`selftest.py`、`e2e_offline.py`、打包 + 解压起服务的冒烟）。`ui_check.py` 要真实浏览器，CI 里没有，所以**动了前端请本地跑一遍再提 PR**。
+CI 配置会在 Python 3.12 上运行两套应用的 Chromium 检查；在修改前端后也建议使用上方命令在本机执行一次。发布包用 `python tools/package.py` 和 `python tools/smoke_release.py` 验证。
 
 重拍 README 截图：
 
@@ -202,7 +222,7 @@ python tests/shots.py http://127.0.0.1:8759/ assets/screenshots
 
 ## 六、版本
 
-当前 **v1.0.0**。更新记录见 [CHANGELOG.md](CHANGELOG.md)，版本号单一来源在 `shared/version.py`，两个应用的页脚和 `/api/health` 都读它。
+当前源码 **v1.2.0**。更新记录见 [CHANGELOG.md](CHANGELOG.md)，两个应用的页脚和 `/api/health` 都读取 `shared/version.py` 中的版本号。
 
 ---
 

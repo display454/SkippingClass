@@ -16,6 +16,8 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
+from shared.storage import write_json
+from shared.local_security import redact_message
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +25,7 @@ from shared import audio_utils as audio
 from shared.asr import (ASRError, Segment, TranscribeResult, build,
                         spec_of)
 
-from . import config, render
+from . import config, render, preview
 
 JOBS_PATH = config.DATA_DIR / "jobs.json"
 
@@ -32,6 +34,7 @@ ENGINE_FALLBACK = {
     "openai": "OpenAI 兼容",
     "dashscope": "阿里云百炼",
     "local": "本地 faster-whisper",
+    "sensevoice": "本地 SenseVoice",
 }
 
 STATUS_LABEL = {
@@ -76,6 +79,7 @@ class Job:
     engine: str = ""
     provider: str = ""
     estimated_time: bool = False
+    demo: bool = False
     created: float = field(default_factory=time.time)
     finished_at: float = 0.0
     canceled: bool = False
@@ -83,7 +87,7 @@ class Job:
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d.pop("src_path", None)
-        d.pop("canceled", None)
+        d["cancel_requested"] = d.pop("canceled", False) and self.status not in ("done", "failed", "canceled")
         d["status_label"] = STATUS_LABEL.get(self.status, self.status)
         d["size_text"] = human_size(self.size)
         d["duration_text"] = audio.format_duration(self.duration)
@@ -117,9 +121,7 @@ class JobStore:
         try:
             data = [asdict(j) for j in self._jobs.values()]
             JOBS_PATH.parent.mkdir(parents=True, exist_ok=True)
-            JOBS_PATH.write_text(
-                json.dumps(data, ensure_ascii=False), encoding="utf-8"
-            )
+            write_json(JOBS_PATH, data)
         except (OSError, TypeError):
             pass
 
@@ -240,6 +242,30 @@ class JobStore:
                     setattr(job, k, v)
             self._persist()
 
+    def request_cancel(self, job_id: str) -> str:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job:
+                return "missing"
+            if job.status in ("done", "failed", "canceled"):
+                return "finished"
+            self.update(job_id, canceled=True, stage="正在取消")
+            return "ok"
+
+    def prepare_retry(self, job_id: str) -> str:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job:
+                return "missing"
+            if job.status not in ("done", "failed", "canceled"):
+                return "busy"
+            if not job.src_path or not Path(job.src_path).is_file():
+                return "no_audio"
+            self.update(job_id, status="queued", stage="重新排队", progress=0,
+                        error="", segments_done=0, segments_total=0,
+                        canceled=False, finished_at=0.0)
+            return "ok"
+
     def remove(self, job_id: str) -> None:
         with self._lock:
             self._jobs.pop(job_id, None)
@@ -255,25 +281,28 @@ class JobStore:
             self._run(job_id, cfg)
         except ASRError as exc:
             self.update(job_id, status="failed", stage="识别失败",
-                        error=str(exc), finished_at=time.time())
+                        error=redact_message(exc, config.load()), finished_at=time.time())
         except audio.AudioError as exc:
             self.update(job_id, status="failed", stage="音频处理失败",
-                        error=str(exc), finished_at=time.time())
+                        error=redact_message(exc, config.load()), finished_at=time.time())
         except Exception as exc:  # noqa: BLE001
             self.update(job_id, status="failed", stage="未知错误",
-                        error=f"{type(exc).__name__}: {exc}", finished_at=time.time())
+                        error=f"{type(exc).__name__}: {redact_message(exc, config.load())}", finished_at=time.time())
 
     def _run(self, job_id: str, cfg: dict[str, Any]) -> None:
         job = self.get(job_id)
         if not job:
+            return
+        if self._is_canceled(job_id):
+            self._mark_canceled(job_id)
             return
 
         provider_id = cfg.get("provider", "volc")
         pcfg = cfg["providers"].get(provider_id, {})
         spec = spec_of(provider_id)
         label = engine_label(provider_id, pcfg)
-        self.update(job_id, engine=label, provider=provider_id,
-                    progress=2, stage="读取音频信息")
+        self.update(job_id, engine=label, provider=provider_id, demo=bool(cfg.get("mock")),
+                    status="preparing", progress=2, stage="读取音频信息")
 
         provider = None
         if not cfg.get("mock"):
@@ -303,7 +332,7 @@ class JobStore:
             return
 
         # 3. 识别
-        self.update(job_id, progress=14, stage="提交识别任务")
+        self.update(job_id, status="transcribing", progress=14, stage="提交识别任务")
         if cfg.get("mock"):
             results = self._mock_transcribe(job_id, seg_files)
         else:
@@ -326,9 +355,9 @@ class JobStore:
         note = "\n>\n> ".join(note_parts)
 
         # 5. 渲染
-        self.update(job_id, progress=92, stage="生成文档")
+        self.update(job_id, status="rendering", progress=92, stage="生成文档")
         paragraphs = render.merge_paragraphs(segments)
-        out_dir = config.OUTPUT_DIR / job_id
+        out_dir = config.OUTPUT_DIR / job_id / ("rev_" + uuid.uuid4().hex[:12])
         outputs = render.build_all(
             job_id=job_id,
             source_name=job.filename,
@@ -342,9 +371,20 @@ class JobStore:
             note=note,
         )
 
-        self.update(job_id, status="done", stage="已完成", progress=100,
-                    outputs=outputs, estimated_time=estimated,
-                    finished_at=time.time())
+        write_json(out_dir / preview.SIDECAR, preview.preview_data(paragraphs, segments, note))
+        if self._is_canceled(job_id):
+            self._mark_canceled(job_id)
+            audio.cleanup([s["path"] for s in seg_files])
+            return
+        # Finish and cancel are serialized so a successful cancel cannot lose
+        # against a simultaneous write of the completed state.
+        with self._lock:
+            if self._is_canceled(job_id):
+                self._mark_canceled(job_id)
+            else:
+                self.update(job_id, status="done", stage="已完成", progress=100,
+                            outputs=outputs, estimated_time=estimated,
+                            finished_at=time.time())
 
         audio.cleanup([s["path"] for s in seg_files])
         try:
@@ -376,6 +416,10 @@ class JobStore:
                     idx, res = fut.result()
                     results[idx] = res
                     done += 1
+                    if self._is_canceled(job_id):
+                        for pending in futures:
+                            pending.cancel()
+                        break
                     self.update(job_id, segments_done=done,
                                 progress=18 + 66 * done / total,
                                 stage=f"识别中（{done}/{total}）")

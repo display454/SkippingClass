@@ -330,7 +330,7 @@ def main() -> None:
         time.sleep(0.35)
         check("第二次点 → 深色", c.js("document.documentElement.dataset.theme"), "dark")
         check("深色下纸面 token 变深", c.js(
-            "getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()"), "#17150f")
+            "getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()"), "#171e1a")
         check("深色下正文是浅色字（可读）", c.js(
             "(()=>{const m=getComputedStyle(document.body).color.match(/\\d+/g);"
             "return m? (+m[0]+ +m[1]+ +m[2])/3 : null})()"),

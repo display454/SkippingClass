@@ -20,9 +20,11 @@ from flask import Flask, jsonify, request, send_file, send_from_directory
 
 from core import config
 from core.pipeline import store
+from core import preview as transcript_preview
 from shared import audio_utils as audio
 from shared.asr import catalog, spec_of
 from shared.version import __version__
+from shared.local_security import install as install_security
 
 WEB_DIR = config.ROOT / "web"
 SHARED_WEB = config.ROOT.parent / "shared" / "web"
@@ -43,6 +45,7 @@ MIME = {
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD
 app.config["JSON_AS_ASCII"] = False
+install_security(app)
 
 
 def _clean_secret(val) -> str | None:
@@ -130,7 +133,7 @@ def set_config():
                 continue
             item = {}
             for k, v in vals.items():
-                if k in ("api_key", "access_key"):
+                if k in ("api_key", "access_key", "app_id"):
                     secret = _clean_secret(v)
                     if secret:
                         item[k] = secret
@@ -206,26 +209,25 @@ def list_jobs():
 
 @app.post("/api/jobs/<job_id>/cancel")
 def cancel_job(job_id: str):
-    job = store.get(job_id)
-    if not job:
-        return jsonify({"ok": False, "error": "任务不存在"}), 404
-    store.update(job_id, canceled=True, stage="正在取消")
-    return jsonify({"ok": True})
+    outcome = store.request_cancel(job_id)
+    if outcome == "missing":
+        return jsonify(ok=False, error="任务不存在"), 404
+    if outcome == "finished":
+        return jsonify(ok=False, error="任务已结束，无法取消"), 409
+    return jsonify(ok=True)
 
 
 @app.post("/api/jobs/<job_id>/retry")
 def retry_job(job_id: str):
-    job = store.get(job_id)
-    if not job:
-        return jsonify({"ok": False, "error": "任务不存在"}), 404
-    if not Path(job.src_path).exists():
-        return jsonify({"ok": False, "error": "原始音频已被清理，请重新上传"}), 400
-
-    store.update(job_id, status="queued", stage="重新排队", progress=0,
-                 error="", segments_done=0, segments_total=0,
-                 outputs={}, canceled=False, finished_at=0.0)
+    outcome = store.prepare_retry(job_id)
+    if outcome == "missing":
+        return jsonify(ok=False, error="任务不存在"), 404
+    if outcome == "busy":
+        return jsonify(ok=False, error="任务尚未停止"), 409
+    if outcome == "no_audio":
+        return jsonify(ok=False, error="原始音频已被清理，请重新上传"), 400
     store.submit(job_id, config.load())
-    return jsonify({"ok": True})
+    return jsonify(ok=True)
 
 
 @app.delete("/api/jobs/<job_id>")
@@ -233,6 +235,8 @@ def delete_job(job_id: str):
     job = store.get(job_id)
     if not job:
         return jsonify({"ok": False, "error": "任务不存在"}), 404
+    if job.status not in ("done", "failed", "canceled"):
+        return jsonify(ok=False, error="请先取消并等待任务停止"), 409
 
     for p in (job.outputs or {}).values():
         try:
@@ -248,15 +252,8 @@ def delete_job(job_id: str):
 
     out_dir = config.OUTPUT_DIR / job_id
     if out_dir.exists():
-        for f in out_dir.iterdir():
-            try:
-                f.unlink()
-            except OSError:
-                pass
-        try:
-            out_dir.rmdir()
-        except OSError:
-            pass
+        import shutil
+        shutil.rmtree(out_dir)
 
     store.remove(job_id)
     return jsonify({"ok": True})
@@ -274,11 +271,26 @@ def preview(job_id: str):
             return jsonify({"ok": False, "error": job.error or "任务失败"}), 400
         return jsonify({"ok": False, "error": "结果还没有生成"}), 400
 
-    if path.endswith(".docx"):
-        return jsonify({"ok": True, "format": "docx", "content": ""})
+    path = Path(path)
+    try:
+        data = transcript_preview.load_preview(path)
+        content = path.read_text(encoding="utf-8", errors="replace") if path.suffix != ".docx" else ""
+    except transcript_preview.PREVIEW_ERRORS:
+        return jsonify(ok=False, error="无法读取转录稿，请尝试重新下载或上传原录音。"), 422
 
-    content = Path(path).read_text(encoding="utf-8", errors="replace")
-    return jsonify({"ok": True, "format": Path(path).suffix.lstrip("."), "content": content})
+    return jsonify(ok=True, format=path.suffix.lstrip("."), content=content, **data,
+                   playable=bool(transcript_preview.player_source(job, config.UPLOAD_DIR)),
+                   estimated_time=job.estimated_time, demo=job.demo or "当前为演示模式" in data.get("note", ""))
+
+
+@app.get("/api/jobs/<job_id>/audio")
+def preview_audio(job_id: str):
+    job = store.get(job_id)
+    source = transcript_preview.player_source(job, config.UPLOAD_DIR) if job and job.status == "done" else None
+    if source is None:
+        return jsonify(ok=False, error="原录音已移除，或格式不支持网页播放"), 404
+    path, mime = source
+    return send_file(path, mimetype=mime, conditional=True)
 
 
 # ---------------- 下载 ----------------

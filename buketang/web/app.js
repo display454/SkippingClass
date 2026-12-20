@@ -19,11 +19,16 @@ const state = {
   search: '',
   transcriptFor: '',
   transcriptText: null,
-  collapsed: new Set(JSON.parse(localStorage.getItem('bt.collapsed') || '[]')),
+  collapsed: Studio.collapsed(),
+  navigation: 0,
+  indexRequest: 0,
+  transcriptRequest: 0,
+  previewRequest: 0,
+  ingestion: null,
   pendingMode: null,
 };
 
-const RUNNING = ['parsing', 'transcribing', 'analyzing', 'rendering'];
+const RUNNING = ['parsing', 'transcribing', 'preprocessing', 'analyzing', 'rendering'];
 const PROVIDER_LABEL = {
   volc: '火山引擎 · 豆包',
   openai: 'OpenAI Whisper',
@@ -162,42 +167,36 @@ function copyFallbackDialog(text) {
 /* ---------------- 数据加载 ---------------- */
 
 async function loadAll(keep) {
-  const [coursesRes, lessonsRes] = await Promise.all([
-    api('/api/courses'),
-    api('/api/lessons'),
-  ]);
-
-  state.courses = (coursesRes && coursesRes.courses) || [];
-  state.unassigned = (coursesRes && coursesRes.unassigned) || 0;
-  state.lessons = Array.isArray(lessonsRes) ? lessonsRes : [];
-
+  const ticket = ++state.indexRequest, nav = state.navigation;
+  const [coursesRes, lessonsRes] = await Promise.all([api('/api/courses'), api('/api/lessons')]);
+  if (ticket !== state.indexRequest) return;
+  const connected = Array.isArray(coursesRes?.courses) && Array.isArray(lessonsRes);
+  $('#offlineNotice').classList.toggle('hidden', connected);
+  if (!connected) return; // Keep the last usable view when localhost disconnects.
+  state.courses = coursesRes.courses;
+  state.unassigned = coursesRes.unassigned || 0;
+  state.lessons = lessonsRes;
   renderTree();
-
-  const target = keep || (state.lesson && state.lesson.id);
-  const targetCourse = state.course && state.course.id;
-
-  if (state.view === 'course' && targetCourse) {
-    const still = state.courses.find(c => c.id === targetCourse);
-    if (still) { await openCourse(targetCourse, true); return; }
-  }
-
-  if (target && state.lessons.some(l => l.id === target)) {
-    await openLesson(target, true);
-  } else if (state.view === 'welcome' && state.lessons.length) {
-    // 有内容时直接打开最近的一堂课，省一次点击
-    await openLesson(state.lessons[0].id, true);
-  } else if (state.view === 'lesson') {
-    // 当前课堂被删了
-    showWelcome();
-  } else if (!state.lessons.length) {
+  Study.refresh();
+  if (nav !== state.navigation) return;
+  const target = keep || state.lesson?.id;
+  if (!keep && state.view === 'course' && state.course) {
+    if (state.courses.some(c => c.id === state.course.id)) return openCourse(state.course.id, true);
     showWelcome();
   }
+  if (target && state.lessons.some(l => l.id === target)) return openLesson(target, true);
+  if (state.lessons.length) {
+    const recent = Studio.read('lastLesson');
+    return openLesson(state.lessons.find(l => l.id === recent)?.id || state.lessons[0].id, true);
+  }
+  showWelcome();
 }
 
 /* ---------------- 侧栏树 ---------------- */
 
 function lessonsOf(cid) {
-  return state.lessons.filter(l => (l.course_id || '') === cid);
+  return state.lessons.filter(l => (l.course_id || '') === cid)
+    .sort((a, b) => (a.sequence || Infinity) - (b.sequence || Infinity));
 }
 
 function matchesSearch(lesson) {
@@ -219,24 +218,24 @@ function lessonRow(l) {
   else bits.push(l.status_label);
 
   return `
-    <div class="lesson-item${active}" data-lid="${l.id}">
-      <div class="li-name" title="${esc(l.name)}">${esc(l.name)}</div>
+    <div class="lesson-item${active}" data-lid="${esc(l.id)}">
+      <button class="li-name" aria-current="${active ? 'page' : 'false'}" title="${esc(l.name)}">${esc(l.name)}</button>
       <div class="li-meta">
         <i class="li-dot ${dot}"></i>
         <span>${esc(bits.join(' · '))}</span>
         <span class="li-time">${timeAgo(l.updated)}</span>
       </div>
-      <button class="li-del" data-del="${l.id}" title="删除">✕</button>
+      <button class="li-del" data-del="${esc(l.id)}" aria-label="删除课堂：${esc(l.name)}" title="删除">✕</button>
     </div>`;
 }
 
 function courseNode(course, items, isUnassigned) {
   const cid = isUnassigned ? '' : course.id;
-  const collapsed = state.collapsed.has(cid || '__none__') ? ' collapsed' : '';
+  const collapsed = !state.search && state.collapsed.has(cid || '__none__') ? ' collapsed' : '';
   const active = state.course && state.course.id === cid && state.view === 'course' ? ' active' : '';
   const name = isUnassigned ? '未分类' : course.name;
-  const color = isUnassigned ? 'var(--ink-4)' : (course.color || 'var(--accent)');
-  const filtered = state.search ? items.filter(matchesSearch) : items;
+  const color = isUnassigned ? 'var(--ink-4)' : (/^#[a-f0-9]{6}$/i.test(course.color) ? course.color : 'var(--accent)');
+  const filtered = state.search && !name.toLowerCase().includes(state.search.toLowerCase()) ? items.filter(matchesSearch) : items;
 
   if (state.search && !filtered.length && !(state.search && name.toLowerCase().includes(state.search.toLowerCase()))) {
     return '';
@@ -245,15 +244,15 @@ function courseNode(course, items, isUnassigned) {
   return `
     <div class="course-node${collapsed}" data-cid="${esc(cid)}">
       <div class="node-course${active}" data-open="${esc(cid)}">
-        <span class="caret">▾</span>
+        <button class="caret" aria-label="折叠或展开：${esc(name)}" aria-expanded="${!collapsed}">▾</button>
         <span class="course-dot" style="background:${color}"></span>
-        <span class="node-name" title="${esc(name)}">${esc(name)}</span>
+        <button class="node-name" title="${esc(name)}">${esc(name)}</button>
         <span class="node-count">${items.length}</span>
         ${isUnassigned ? '' : `<button class="node-add" data-add="${esc(cid)}" title="在这门课下新建课堂">+</button>`}
       </div>
       <div class="node-lessons">
         ${filtered.map(lessonRow).join('')}
-        <div class="li-new" data-add="${esc(cid)}">＋ 新建课堂</div>
+        <button class="li-new" data-add="${esc(cid)}">＋ 新建课堂</button>
       </div>
     </div>`;
 }
@@ -289,7 +288,8 @@ function renderTree() {
       const key = node.dataset.cid || '__none__';
       if (node.classList.contains('collapsed')) state.collapsed.add(key);
       else state.collapsed.delete(key);
-      localStorage.setItem('bt.collapsed', JSON.stringify([...state.collapsed]));
+      $('.caret', node).setAttribute('aria-expanded', String(!node.classList.contains('collapsed')));
+      Studio.remember('collapsed', JSON.stringify([...state.collapsed]));
     };
   });
 
@@ -301,7 +301,8 @@ function renderTree() {
       node.classList.toggle('collapsed');
       if (node.classList.contains('collapsed')) state.collapsed.add(cid);
       else state.collapsed.delete(cid);
-      localStorage.setItem('bt.collapsed', JSON.stringify([...state.collapsed]));
+      $('.caret', node).setAttribute('aria-expanded', String(!node.classList.contains('collapsed')));
+      Studio.remember('collapsed', JSON.stringify([...state.collapsed]));
     };
   });
 
@@ -319,12 +320,12 @@ function renderTree() {
       const lesson = state.lessons.find(l => l.id === id);
       const ok = await confirmDialog(
         '删除这堂课？',
-        `「${lesson ? lesson.name : '未命名'}」的讲义、录音和已生成的结果都会一起删掉，无法恢复。`,
+        `「${lesson ? lesson.name : '未命名'}」的讲义、录音、历史结果、自测进度和笔记都会一起删除，无法恢复。`,
         '删除'
       );
       if (!ok) return;
-      await api(`/api/lessons/${id}`, { method: 'DELETE' });
-      stopPolling();
+      const d = await api(`/api/lessons/${id}`, { method: 'DELETE' });
+      if (!d.ok) { toast(d.error || '删除失败', 'err'); return; }
       if (state.lesson && state.lesson.id === id) {
         state.lesson = null;
         showWelcome();
@@ -345,7 +346,10 @@ function renderTree() {
 /* ---------------- 视图切换 ---------------- */
 
 function showWelcome() {
+  state.navigation++;
+  Studio.reset();
   state.view = 'welcome';
+  CourseLearning.reset('lesson');
   state.lesson = null;
   state.course = null;
   $('#welcome').classList.remove('hidden');
@@ -373,26 +377,36 @@ function showCourseView() {
 /* ---------------- 课堂详情 ---------------- */
 
 async function openLesson(id, silent = false) {
+  const ticket = ++state.navigation;
+  if (!silent) Studio.closeMenu();
   const d = await api(`/api/lessons/${id}`);
+  if (ticket !== state.navigation) return;
   if (!d.ok) {
     if (!silent) toast(d.error || '课堂不存在', 'err');
     return;
   }
   const changed = !state.lesson || state.lesson.id !== id;
 
+  stopSumPolling();
+  if (changed) { Studio.reset(); stopPolling(); }
   state.lesson = d.lesson;
+  const idx = state.lessons.findIndex(l => l.id === id);
+  if (idx >= 0) state.lessons[idx] = d.lesson;
   state.course = state.courses.find(c => c.id === (d.lesson.course_id || '')) || null;
   if (changed) {
     state.contents = {};
+    if ($('#revisionSelect')) $('#revisionSelect').value = '';
     state.mode = state.pendingMode || 'extreme';
     state.pendingMode = null;
   }
 
+  if (changed && !silent) Studio.address(id);
   showDetail();
   renderDetail();
 
   if (RUNNING.includes(state.lesson.status)) startPolling();
   else stopPolling();
+  if (state.lesson.materials.some(m => m.status === 'pending')) watchIngest(id);
 }
 
 function renderDetail() {
@@ -407,7 +421,10 @@ function renderDetail() {
     `<a href="#" id="crumbCourse">${esc(courseName)}</a>` +
     `<button class="crumb-pick" id="crumbPick" title="归到别的课程">${caret}</button>`;
 
-  $('#lessonName').textContent = l.name;
+  if (!$('#lessonName').isContentEditable) $('#lessonName').textContent = l.name;
+  $('#laterMemory').checked=!!l.include_later_memory;
+  $('#imagePoint').innerHTML=((l.analysis || {}).key_points || []).map((p,i)=>`<option value="${i}">${esc(p.title)}</option>`).join('');
+  $('#formulaEvidence').textContent=(l.formula_evidence || []).map(e=>`${e.material} P${e.page}（待核对）\n${e.formulas.map(f=>f.latex+' '+f.explanation).join('\n')}`).join('\n\n');
 
   const meta = [];
   if (l.materials.length) meta.push(`讲义 ${l.materials.length} 份`);
@@ -416,6 +433,7 @@ function renderDetail() {
   if (l.points) meta.push(`${l.points} 个考点`);
   meta.push(l.status_label);
   if (l.stale) meta.push('结果待更新');
+  if (l.last_usage?.attempts) meta.push(l.last_usage.reported ? `文本模型已报告 ${l.last_usage.total_tokens} tokens` : `文本模型 ${l.last_usage.attempts} 次尝试，用量未报告`);
   $('#lessonMeta').textContent = meta.join(' · ');
 
   $('#staleNotice').classList.toggle('hidden', !l.stale);
@@ -426,6 +444,8 @@ function renderDetail() {
   renderResult();
   renderTranscript();
   renderTree();
+  Studio.enter(l);
+  CourseLearning.lesson(l);
 }
 
 /* 转录全文：默认收起，展开时才去取，长课堂也不会拖慢首屏 */
@@ -433,7 +453,10 @@ function renderTranscript() {
   const l = state.lesson;
   const show = !!l.has_transcript;
   $('#transcript').classList.toggle('hidden', !show);
-  if (!show) return;
+  if (!show) {
+    if (state.transcriptFor) { Studio.reset(); }
+    return;
+  }
 
   if (state.transcriptFor !== l.id) {
     state.transcriptFor = l.id;
@@ -441,6 +464,11 @@ function renderTranscript() {
     $('#transcriptBody').classList.add('hidden');
     $('#transcriptBody').textContent = '';
     $('#btnTranscript').setAttribute('aria-expanded', 'false');
+  }
+  const stamp=l.id+':'+(l.raw_revision || '')+':'+(l.clean_version || '');
+  if (state.transcriptStamp !== stamp) {
+    state.transcriptStamp=stamp; state.transcriptText=null;
+    if (!$('#transcriptBody').classList.contains('hidden')) loadTranscriptView(state.transcriptView || 'raw');
   }
   $('#transcriptMeta').textContent = '想核对老师原话时看这里';
 }
@@ -452,6 +480,9 @@ async function toggleTranscript() {
   const btn = $('#btnTranscript');
 
   if (!body.classList.contains('hidden')) {
+    state.transcriptRequest++;
+    $('#transcriptFind').classList.add('hidden');
+    Studio.stopPlayback();
     body.classList.add('hidden');
     btn.setAttribute('aria-expanded', 'false');
     return;
@@ -460,13 +491,7 @@ async function toggleTranscript() {
   body.classList.remove('hidden');
   btn.setAttribute('aria-expanded', 'true');
 
-  if (state.transcriptText === null) {
-    body.textContent = '加载中…';
-    const d = await api(`/api/lessons/${l.id}/transcript`);
-    state.transcriptText = d.ok ? (d.text || '') : (d.error || '读取失败');
-    if (!state.transcriptText) state.transcriptText = '这堂课还没有转录文本';
-  }
-  body.innerHTML = transcriptHtml(state.transcriptText);
+  await loadTranscriptView(state.transcriptView || 'raw');
 }
 
 /* 转录稿是「[00:12:34] 正文」格式，把时间戳拆出来单独排，
@@ -476,16 +501,15 @@ function transcriptHtml(text) {
     const m = line.match(/^\[(\d{2}:\d{2}:\d{2})\]\s*(.*)$/);
     if (m) {
       return `<div class="t-line"><span class="t-ts">${m[1]}</span>` +
-        `<span class="t-txt">${esc(m[2])}</span></div>`;
+        `<span class="t-txt t-copy">${esc(m[2])}</span></div>`;
     }
-    return `<div class="t-line"><span class="t-txt">${esc(line)}</span></div>`;
+    return `<div class="t-line"><span class="t-txt t-copy">${esc(line)}</span></div>`;
   }).join('');
 }
 
 function renderRunPanel() {
   const l = state.lesson;
   const panel = $('#runPanel');
-  const btn = $('#btnRun');
   const cancel = $('#btnCancel');
   const running = RUNNING.includes(l.status);
 
@@ -511,20 +535,7 @@ function renderRunPanel() {
   }
 
   cancel.classList.toggle('hidden', !running);
-  btn.disabled = running;
-
-  const label = btn.querySelector('span');
-  if (label) label.textContent = running ? '分析中…' : (l.guides.length ? '重新分析' : '开始分析');
-
-  const missing = [];
-  if (!l.materials.length) missing.push('讲义');
-  if (!l.audios.length) missing.push('录音');
-  if (missing.length) {
-    btn.disabled = true;
-    btn.title = `还缺${missing.join('和')}`;
-  } else {
-    btn.title = l.guides.length ? '会覆盖已有的复习指导' : '';
-  }
+  Studio.preflight(l);
 }
 
 function renderMaterials() {
@@ -560,14 +571,27 @@ function renderMaterials() {
           <div class="fi-meta ${m.status === 'failed' ? 'bad' : ''}">${esc(status)}</div>
           ${warn}
         </div>
-        <button class="fi-act del" data-mid="${m.id}" title="移除">✕</button>
+        ${m.status === 'failed' ? `<button class="btn btn-line btn-sm" data-retry="${esc(m.id)}">重试</button>` : ''}
+        <button class="fi-act del" data-mid="${esc(m.id)}" aria-label="移除讲义：${esc(m.filename)}" title="移除">✕</button>
       </div>`;
   }).join('');
 
+  $$('[data-retry]', box).forEach(b => {
+    b.onclick = async () => {
+      b.disabled = true;
+      const d = await api(`/api/lessons/${l.id}/materials/${encodeURIComponent(b.dataset.retry)}/retry`, {method:'POST'});
+      if (!d.ok) { b.disabled = false; toast(d.error, 'err'); return; }
+      if (state.lesson?.id === l.id) await openLesson(l.id, true);
+    };
+  });
   $$('[data-mid]', box).forEach(b => {
     b.onclick = async () => {
-      await api(`/api/lessons/${l.id}/materials/${b.dataset.mid}`, { method: 'DELETE' });
-      openLesson(l.id);
+      const file = l.materials.find(item => item.id === b.dataset.mid);
+      const ok = await confirmDialog('移除讲义？', `「${file?.filename || '未命名'}」会从本课堂移除，旧指导将标记为待更新。已发布的指导和电脑上的原始文件保留。`, '确认移除');
+      if (!ok) return;
+      const result = await api(`/api/lessons/${l.id}/materials/${b.dataset.mid}`, {method:'DELETE'});
+      if (!result.ok) return toast(result.error || '移除失败', 'err');
+      if (state.lesson?.id === l.id) await openLesson(l.id, true);
     };
   });
 }
@@ -592,21 +616,25 @@ function renderAudios() {
     else if (a.duration > 0) status = `待转录 · ${fmtDur(a.duration)} · ${fmtSize(a.size)}`;
     else status = fmtSize(a.size);
     return `
-      <div class="file-item" data-audio="${a.id}">
+      <div class="file-item" data-audio="${esc(a.id)}">
         <i class="fi-icon audio">${esc((ext || '').slice(0, 4).toUpperCase())}</i>
         <div class="fi-body">
           <div class="fi-name" title="${esc(a.filename)}">${esc(a.filename)}</div>
           <div class="fi-meta ${a.status === 'failed' ? 'bad' : ''}">${esc(status)}</div>
         </div>
-        <button class="fi-act" data-play="${a.id}" title="试听">${play}</button>
-        <button class="fi-act del" data-aid="${a.id}" title="移除">✕</button>
+        <button class="fi-act" data-play="${esc(a.id)}" aria-label="试听：${esc(a.filename)}" title="试听">${play}</button>
+        <button class="fi-act del" data-aid="${esc(a.id)}" aria-label="移除录音：${esc(a.filename)}" title="移除">✕</button>
       </div>`;
   }).join('');
 
   $$('[data-aid]', box).forEach(b => {
     b.onclick = async () => {
-      await api(`/api/lessons/${l.id}/audios/${b.dataset.aid}`, { method: 'DELETE' });
-      openLesson(l.id);
+      const file = l.audios.find(item => item.id === b.dataset.aid);
+      const ok = await confirmDialog('移除录音？', `「${file?.filename || '未命名'}」会从本课堂移除，当前合并逐字稿与修订也将清空，请先导出。已发布的指导和电脑上的原始文件保留。`, '确认移除');
+      if (!ok) return;
+      const result = await api(`/api/lessons/${l.id}/audios/${b.dataset.aid}`, {method:'DELETE'});
+      if (!result.ok) return toast(result.error || '移除失败', 'err');
+      if (state.lesson?.id === l.id) await openLesson(l.id, true);
     };
   });
 
@@ -621,11 +649,13 @@ function togglePlayer(btn, lessonId) {
   const row = btn.closest('.file-item');
   const existing = row.nextElementSibling;
   if (existing && existing.classList.contains('audio-slot')) {
+    $('audio', existing)?.pause();
     existing.remove();
     btn.classList.remove('on');
     return;
   }
 
+  Studio.stopPlayback();
   $$('.audio-slot').forEach(el => el.remove());
   $$('[data-play]').forEach(el => el.classList.remove('on'));
 
@@ -657,6 +687,14 @@ function renderResult() {
   }
   box.classList.remove('hidden');
 
+  const selected = $('#revisionSelect');
+  const signature = l.id + ':' + l.current_revision + ':' + (l.history || []).map(x=>x.id).join(',');
+  if (selected.dataset.signature !== signature) {
+    selected.dataset.signature = signature;
+    state.contents={}; $('#resultBody').dataset.key='';
+    selected.innerHTML = '<option value="">当前版本</option>' + (l.history || []).slice().reverse()
+      .map((x,i)=>`<option value="${esc(x.id)}">历史版本 ${l.history.length-i}</option>`).join('');
+  }
   const has = m => l.guides.includes(`${m}_md`);
   $$('#modeTabs button').forEach(b => {
     const ok = has(b.dataset.mode);
@@ -670,7 +708,7 @@ function renderResult() {
 
   const formats = ['md', 'docx'].filter(f => l.guides.includes(`${state.mode}_${f}`));
   $('#dlGroup').innerHTML = formats.map(f => `
-    <a class="btn btn-line btn-sm" href="/api/lessons/${l.id}/download/${state.mode}/${f}">
+    <a class="btn btn-line btn-sm" href="/api/lessons/${l.id}/download/${state.mode}/${f}?revision=${encodeURIComponent($('#revisionSelect').value)}">
       ${DL_ICON}${f === 'md' ? 'Markdown' : 'Word'}
     </a>`).join('');
 
@@ -680,159 +718,45 @@ function renderResult() {
 async function loadPreview() {
   const l = state.lesson;
   if (!l) return;
-  const box = $('#resultBody');
-
-  if (state.contents[state.mode] !== undefined) {
-    box.innerHTML = mdToHtml(state.contents[state.mode], l.id);
-    return;
-  }
-
-  const key = `${l.id}:${state.mode}`;
+  const box = $('#resultBody'), mode = state.mode, revision = $('#revisionSelect').value;
+  const key = `${l.id}:${mode}:${revision}:${l.current_revision}:${l.stale}`;
   if (box.dataset.key === key) return;
   box.dataset.key = key;
-  box.innerHTML = '<p class="empty-tip sm">加载中…</p>';
-
-  const d = await api(`/api/lessons/${l.id}/preview?mode=${state.mode}`);
-  if (!d.ok) {
-    box.innerHTML = `<p class="empty-tip sm">${esc(d.error || '该版本还没有生成')}</p>`;
-    return;
+  const ticket = ++state.previewRequest;
+  if (state.contents[mode] === undefined) {
+    box.innerHTML = '<p class="empty-tip sm">加载中…</p>';
+    Studio.chapterIndex();
+    const d = await api(`/api/lessons/${l.id}/preview?mode=${mode}&revision=${encodeURIComponent(revision)}`);
+    if (ticket !== state.previewRequest || state.lesson?.id !== l.id || state.mode !== mode ||
+        $('#revisionSelect').value !== revision) return;
+    if (!d.ok) {
+      box.dataset.key = '';
+      box.innerHTML = `<p class="empty-tip sm">${esc(d.error || '该版本还没有生成')}</p>`;
+      return;
+    }
+    state.contents[mode] = d.content || '';
   }
-  state.contents[state.mode] = d.content || '';
-  if (state.lesson && state.lesson.id === l.id && state.mode === d.mode) {
-    box.innerHTML = mdToHtml(d.content || '', l.id);
-  }
+  box.innerHTML = mdToHtml(state.contents[mode], l.id);
+  Studio.chapterIndex();
 }
 
 /* ---------------- Markdown 渲染 ---------------- */
 
-function inlineHtml(text, lessonId) {
-  let t = esc(text);
-  t = t.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, src) => {
-    let url = src;
-    if (!/^(https?:)?\/\//.test(url) && !url.startsWith('/')) {
-      url = `/api/lessons/${lessonId}/asset/${url}`;
-    }
-    return `<img src="${url}" alt="${alt}">`;
-  });
-  t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
-  t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  t = t.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
-  return t;
-}
-
 function mdToHtml(md, lessonId) {
-  const lines = String(md || '').replace(/\r\n/g, '\n').split('\n');
-  const out = [];
-  let inFront = false, frontDone = false;
-  let list = null, quote = [], para = [];
-  let i = 0;
-
-  const flushPara = () => {
-    if (para.length) { out.push(`<p>${inlineHtml(para.join(' '), lessonId)}</p>`); para = []; }
-  };
-  const flushQuote = () => {
-    if (quote.length) {
-      out.push(`<blockquote>${quote.map(q => inlineHtml(q, lessonId)).join('<br>')}</blockquote>`);
-      quote = [];
-    }
-  };
-  const flushList = () => { if (list) { out.push(`</${list}>`); list = null; } };
-  const flushAll = () => { flushPara(); flushQuote(); flushList(); };
-
-  const isRow = s => /^\|.*\|$/.test(s);
-  const isSep = s => /^\|[\s:|-]+\|$/.test(s);
-
-  while (i < lines.length) {
-    const line = lines[i].trim();
-    i += 1;
-
-    if (!frontDone && line === '---') {
-      if (!inFront) { inFront = true; continue; }
-      inFront = false; frontDone = true; continue;
-    }
-    if (inFront) continue;
-
-    if (!line) { flushAll(); continue; }
-
-    // 表格
-    if (isRow(line) && i < lines.length && isSep(lines[i].trim())) {
-      flushAll();
-      const cells = s => s.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
-      const head = cells(line);
-      i += 1;
-      const rows = [];
-      while (i < lines.length && isRow(lines[i].trim())) {
-        rows.push(cells(lines[i].trim()));
-        i += 1;
-      }
-      out.push(
-        '<table><thead><tr>' +
-        head.map(h => `<th>${inlineHtml(h, lessonId)}</th>`).join('') +
-        '</tr></thead><tbody>' +
-        rows.map(r => '<tr>' + r.map(c => `<td>${inlineHtml(c, lessonId)}</td>`).join('') + '</tr>').join('') +
-        '</tbody></table>'
-      );
-      continue;
-    }
-
-    if (line.startsWith('### ')) { flushAll(); out.push(`<h3>${inlineHtml(line.slice(4), lessonId)}</h3>`); continue; }
-    if (line.startsWith('## ')) { flushAll(); out.push(`<h2>${inlineHtml(line.slice(3), lessonId)}</h2>`); continue; }
-    if (line.startsWith('# ')) { flushAll(); out.push(`<h1>${inlineHtml(line.slice(2), lessonId)}</h1>`); continue; }
-
-    if (line.startsWith('> ')) { flushPara(); flushList(); quote.push(line.slice(2)); continue; }
-
-    const imgOnly = line.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
-    if (imgOnly) {
-      flushAll();
-      let url = imgOnly[2];
-      if (!/^(https?:)?\/\//.test(url) && !url.startsWith('/')) {
-        url = `/api/lessons/${lessonId}/asset/${url}`;
-      }
-      out.push(`<figure><img src="${esc(url)}" alt="${esc(imgOnly[1])}" loading="lazy">` +
-        `<figcaption>${esc(imgOnly[1])}</figcaption></figure>`);
-      continue;
-    }
-
-    if (/^[-*] /.test(line)) {
-      flushPara(); flushQuote();
-      if (list !== 'ul') { flushList(); out.push('<ul>'); list = 'ul'; }
-      out.push(`<li>${inlineHtml(line.slice(2), lessonId)}</li>`);
-      continue;
-    }
-    if (/^\d+\.\s/.test(line)) {
-      flushPara(); flushQuote();
-      if (list !== 'ol') { flushList(); out.push('<ol>'); list = 'ol'; }
-      out.push(`<li>${inlineHtml(line.replace(/^\d+\.\s+/, ''), lessonId)}</li>`);
-      continue;
-    }
-
-    // 缩进的续行并入上一条列表项
-    if (/^\s{2,}/.test(lines[i - 1] || '') && list && out.length) {
-      const last = out[out.length - 1];
-      if (last.startsWith('<li>')) {
-        out[out.length - 1] = last.replace(/<\/li>$/, '<br>' + inlineHtml(line, lessonId) + '</li>');
-        continue;
-      }
-    }
-
-    if (/^[-*_]{3,}$/.test(line)) { flushAll(); out.push('<hr>'); continue; }
-
-    flushList(); flushQuote();
-    para.push(line);
-  }
-
-  flushAll();
-  return out.join('');
+  const body = String(md || '').replace(/^---\r?\ntitle:[^\n]*\n(?:[^\n]*\n){0,8}?---\r?\n+/, '');
+  return RichText.render(body, lessonId, $('#revisionSelect')?.value || '');
 }
 
 /* ---------------- 上传 ---------------- */
 
 async function uploadFiles(kind, files) {
   const l = state.lesson;
-  if (!l || !files || !files.length) return;
+  if (!l || !files || !files.length || RUNNING.includes(l.status)) return;
 
   const isMat = kind === 'materials';
   const drop = isMat ? $('#matDrop') : $('#audDrop');
+  if (drop.dataset.loading) return;
+  drop.dataset.loading = '1';
   const span = drop.querySelector('span');
   const original = span.textContent;
   const fd = new FormData();
@@ -844,6 +768,7 @@ async function uploadFiles(kind, files) {
 
   const d = await api(`/api/lessons/${l.id}/${kind}`, { method: 'POST', body: fd });
 
+  delete drop.dataset.loading;
   drop.style.pointerEvents = '';
   drop.style.opacity = '';
   span.textContent = original;
@@ -855,21 +780,14 @@ async function uploadFiles(kind, files) {
   if (added) toast(`已添加 ${added} 个文件`, 'ok');
   if (rejected.length) toast(`${rejected.length} 个文件被拒绝：${rejected[0].name} ${rejected[0].reason}`, 'err');
 
-  await openLesson(l.id);
-  await loadAll(l.id);
-  if (isMat) watchIngest();
+  if (state.lesson?.id === l.id) await loadAll(l.id);
 }
 
-function watchIngest() {
-  let n = 0;
-  const timer = setInterval(async () => {
-    n += 1;
-    const l = state.lesson;
-    if (!l || state.view !== 'lesson') { clearInterval(timer); return; }
-    await openLesson(l.id, true);
-    const busy = state.lesson && state.lesson.materials.some(m => m.status === 'pending');
-    if (!busy || n > 120) clearInterval(timer);
-  }, 1000);
+function watchIngest(id) {
+  clearTimeout(state.ingestion);
+  state.ingestion = setTimeout(() => {
+    if (state.lesson?.id === id && !RUNNING.includes(state.lesson.status)) openLesson(id, true);
+  }, 1100);
 }
 
 /* ---------------- 执行 ---------------- */
@@ -880,29 +798,29 @@ async function runLesson(force = false) {
 
   if (l.guides && l.guides.length && !force) {
     const ok = await confirmDialog(
-      '重新分析会覆盖现有结果',
-      '已经生成的极限版和详细版会被替换。材料没变的话没必要重跑。',
+      '生成一个新的复习版本',
+      '新版本成功后才切换，旧版本仍可查看；失败或取消不影响原来的结果。',
       '重新分析'
     );
     if (!ok) return;
   }
 
-  if (!state.config || !state.config.llm_ready) {
+  if (!state.config?.llm_ready || (l.audios.length && !l.has_transcript && !state.config.asr_info?.ready)) {
     await openDrawer();
-    toast('先配置大模型', 'err');
+    toast(!state.config?.llm_ready ? '先配置大模型' : '先配置语音识别引擎', 'err');
     return;
   }
 
   $('#btnRun').disabled = true;
   const d = await api(`/api/lessons/${l.id}/run`, { method: 'POST' });
+  if (state.lesson?.id !== l.id) return;
   if (!d.ok) {
     toast(d.error || '无法开始', 'err');
     renderRunPanel();
     if ((d.error || '').includes('大模型') || (d.error || '').includes('语音')) await openDrawer();
     return;
   }
-  await openLesson(l.id);
-  startPolling();
+  await openLesson(l.id, true);
 }
 
 async function cancelLesson() {
@@ -917,33 +835,33 @@ async function cancelLesson() {
 
 function startPolling() {
   if (state.polling) return;
-  state.polling = setInterval(async () => {
-    const l = state.lesson;
-    if (!l || state.view !== 'lesson') { stopPolling(); return; }
-    const d = await api(`/api/lessons/${l.id}`);
-    if (!d.ok) return;
-    const prev = state.lesson.status;
-    state.lesson = d.lesson;
-    renderDetail();
-
-    if (!RUNNING.includes(d.lesson.status)) {
-      stopPolling();
-      if (d.lesson.status === 'done') {
-        state.contents = {};
-        toast('复习指导已生成', 'ok');
-        loadAll(d.lesson.id);
-      } else if (d.lesson.status === 'canceled') {
-        toast('已停止');
-        loadAll(d.lesson.id);
+  const id = state.lesson.id;
+  async function tick() {
+    const timer = state.polling;
+    const nav = state.navigation;
+    const d = await api(`/api/lessons/${id}`);
+    if (state.polling !== timer || state.lesson?.id !== id) return;
+    if (d.ok && nav === state.navigation) {
+      $('#offlineNotice').classList.add('hidden');
+      state.lesson = d.lesson;
+      if (!RUNNING.includes(d.lesson.status)) {
+        stopPolling();
+        if (d.lesson.status === 'canceled') toast('已停止');
+        else if (d.lesson.status !== 'failed') toast(d.lesson.stage || '处理完成', 'ok');
+        renderDetail();
+        await loadAll(id);
+        return;
       }
-    } else if (prev !== d.lesson.status) {
-      loadAll(d.lesson.id);
-    }
-  }, 1300);
+      renderRunPanel();
+    } else if (!d.ok) $('#offlineNotice').classList.remove('hidden');
+    state.polling = setTimeout(tick, 1300);
+  }
+  state.polling = setTimeout(tick, 1300);
 }
 
 function stopPolling() {
-  if (state.polling) { clearInterval(state.polling); state.polling = null; }
+  clearTimeout(state.polling);
+  state.polling = null;
 }
 
 /* ---------------- 课程视图 ---------------- */
@@ -952,6 +870,26 @@ async function openCourse(id, silent = false) {
   const course = state.courses.find(c => c.id === id);
   if (!course) { if (!silent) toast('课程不存在', 'err'); return; }
 
+  state.navigation++;
+  if (!silent) { Studio.closeMenu(); Studio.address(''); }
+  stopPolling();
+  Studio.reset();
+  if (state.view !== 'course' || state.course?.id !== id) {
+    stopSumPolling();
+    CourseLearning.reset("course");
+    $('#sumPanel').classList.add('hidden');
+    $('#sumError').classList.add('hidden');
+    $('#sumBar').classList.remove('fail');
+    $('#sumBody').replaceChildren();
+    state.sumContent = null;
+    $('.main').scrollTop = 0;
+    if (!$('#btnBatchImport').disabled) {
+      $('#batchRows').replaceChildren();
+      $('#batchFiles').value = '';
+      $('#batchProgress').textContent = '';
+    }
+  }
+  if (state.lesson) CourseLearning.reset("lesson");
   state.course = course;
   state.lesson = null;
   showCourseView();
@@ -966,6 +904,10 @@ function renderCourseView() {
   if (!c) return;
 
   $('#courseName').textContent = c.name;
+  CourseLearning.course(c);
+  $('#memoryEnabled').checked = c.memory_enabled !== false;
+  if (document.activeElement !== $('#memoryNotes')) $('#memoryNotes').value = c.memory_notes || '';
+  $('#memorySources').classList.add('hidden');
 
   const meta = [];
   if (c.term) meta.push(c.term);
@@ -974,6 +916,7 @@ function renderCourseView() {
   if (c.points) meta.push(`${c.points} 个考点`);
   if (c.summary && c.summary.generated) meta.push(`总复习生成于 ${timeAgo(c.summary.generated)}`);
   $('#courseMeta').textContent = meta.join(' · ');
+  Study.refresh();
 
   const items = lessonsOf(c.id);
   const box = $('#courseLessons');
@@ -981,7 +924,7 @@ function renderCourseView() {
     box.innerHTML = '<p class="empty-tip">这门课下还没有课堂</p>';
   } else {
     box.innerHTML = `<div class="clist">${items.map(l => `
-      <div class="clist-row" data-lid="${l.id}">
+      <div class="clist-row" tabindex="0" role="button" data-lid="${esc(l.id)}">
         <div class="clist-name">
           <div>${esc(l.name)}</div>
           <div class="clist-sub">${l.duration ? fmtDur(l.duration) + ' · ' : ''}${l.materials.length} 份讲义 · ${timeAgo(l.updated)}</div>
@@ -1007,7 +950,7 @@ function renderCourseView() {
   const btn = $('#btnSummary');
   const label = btn.querySelector('span');
   if (label) label.textContent = hasSummary ? '重新汇总' : '生成期末总复习';
-  btn.disabled = !c.done;
+  btn.disabled = !c.done || !!state.sumPolling;
   btn.title = c.done ? '' : '先至少分析完一堂课';
 }
 
@@ -1023,7 +966,8 @@ async function loadSummaryPreview() {
     return;
   }
   const d = await api(`/api/courses/${c.id}/summary/preview`);
-  if (!d.ok) return;
+  if (state.view !== 'course' || state.course?.id !== c.id) return;
+  if (!d.ok) { box.textContent = d.error || '汇总暂时无法读取'; return; }
   state.sumContent = d.content || '';
   state.sumContentCourse = c.id;
   box.innerHTML = mdToHtml(d.content || '', '');
@@ -1047,6 +991,7 @@ async function makeSummary() {
   $('#sumBar').classList.remove('fail');
 
   const d = await api(`/api/courses/${c.id}/summary`, { method: 'POST' });
+  if (state.view !== 'course' || state.course?.id !== c.id) return;
   if (!d.ok) {
     $('#sumStage').textContent = '汇总失败';
     $('#sumError').textContent = d.error || '无法生成';
@@ -1061,10 +1006,18 @@ function startSumPolling() {
   $('#sumPanel').classList.remove('hidden');
   $('#sumStage').textContent = '合并考点';
 
+  $('#btnSummary').disabled = true;
+  let checking = false;
   state.sumPolling = setInterval(async () => {
+    if (checking) return;
+    const timer = state.sumPolling;
     const c = state.course;
     if (!c || state.view !== 'course') { stopSumPolling(); return; }
+    checking = true;
     const d = await api(`/api/courses/${c.id}/summary`);
+    checking = false;
+    if (timer !== state.sumPolling || state.view !== 'course' || state.course?.id !== c.id) return;
+    $('#offlineNotice').classList.toggle('hidden', !!d.ok);
     if (!d.ok) return;
     const job = d.job || {};
     if (job.stage) $('#sumStage').textContent = job.stage;
@@ -1084,7 +1037,8 @@ function startSumPolling() {
       $('#sumBar').classList.remove('fail');
       state.sumContent = null;
       const coursesRes = await api('/api/courses');
-      state.courses = (coursesRes && coursesRes.courses) || [];
+      if (state.view !== 'course' || state.course?.id !== c.id || !Array.isArray(coursesRes?.courses)) return;
+      state.courses = coursesRes.courses;
       state.course = state.courses.find(x => x.id === c.id) || state.course;
       renderCourseView();
       toast('总复习已生成', 'ok');
@@ -1093,14 +1047,18 @@ function startSumPolling() {
 }
 
 function stopSumPolling() {
+  $('#btnSummary').disabled = !state.course?.done;
   if (state.sumPolling) { clearInterval(state.sumPolling); state.sumPolling = null; }
 }
 
 /* ---------------- 设置 ---------------- */
 
 async function openDrawer() {
+  Studio.closeMenu();
+  state.drawerReturn = document.activeElement;
   await loadConfig();
   await loadLocal();
+  $('#drawer').inert = false;
   $('#drawer').classList.add('open');
   $('#drawer').setAttribute('aria-hidden', 'false');
   $('#scrim').classList.add('show');
@@ -1108,6 +1066,8 @@ async function openDrawer() {
 }
 
 function closeDrawer() {
+  if ($('#drawer').classList.contains('open')) state.drawerReturn?.focus();
+  $('#drawer').inert = true;
   $('#drawer').classList.remove('open');
   $('#drawer').setAttribute('aria-hidden', 'true');
   if (!$('#newModal').classList.contains('open')) $('#scrim').classList.remove('show');
@@ -1134,8 +1094,12 @@ async function loadConfig() {
   });
 
   $('#llmBase').value = cfg.llm.base_url || '';
-  $('#llmKey').value = cfg.llm.api_key || '';
+  $('#llmKey').value = '';
+  $('#llmKey').placeholder = cfg.llm.has_api_key ? '已保存，留空保持；更换接口需重新填写' : '填写 API Key';
   $('#llmModel').value = cfg.llm.model || '';
+  $('#visionModel').value = cfg.llm.vision_model || '';
+  $('#llmInputBudget').value=cfg.llm.input_chars || 24000;
+  $('#llmOutputTokens').value=cfg.llm.max_tokens || 8000;
 
   const active = (cfg.presets || []).find(p => p.id === cfg.llm.preset);
   const hint = active ? (active.hint || '').replace(/^模型填\s*/, '') : '控制台的模型 ID';
@@ -1148,6 +1112,8 @@ async function loadConfig() {
   $('#summaryTop').value = cfg.guide.summary_top || 15;
   $('#summaryTopVal').textContent = `${$('#summaryTop').value} 条`;
   $('#withShots').checked = cfg.guide.detailed_with_shots !== false;
+  $('#maxShots').value = cfg.guide.max_shots ?? 3;
+  $('#autoPreprocess').checked = cfg.guide.preprocess !== false;
 
   renderAsrOptions(cfg);
 }
@@ -1320,11 +1286,14 @@ async function saveConfig() {
       base_url: $('#llmBase').value.trim(),
       api_key: $('#llmKey').value.trim(),
       model: $('#llmModel').value.trim(),
+      vision_model: $('#visionModel').value.trim(),
+      input_chars: Number($('#llmInputBudget').value), max_tokens:Number($('#llmOutputTokens').value),
     },
     guide: {
       extreme_max_points: Number($('#maxPoints').value),
       summary_top: Number($('#summaryTop').value),
       detailed_with_shots: $('#withShots').checked,
+      max_shots: Number($('#maxShots').value), preprocess: $('#autoPreprocess').checked,
     },
     asr: { provider: asrProvider },
   };
@@ -1351,6 +1320,7 @@ async function saveConfig() {
 
   if (!d.ok) { toast(d.error || '保存失败', 'err'); return; }
   state.config = d.config;
+  if (state.lesson) Studio.preflight(state.lesson);
   $('#setupHint').classList.toggle('hidden', !!d.config.llm_ready);
   closeDrawer();
   toast(d.config.llm_ready ? '设置已保存' : '已保存，但大模型还没配完整', d.config.llm_ready ? 'ok' : 'err');
@@ -1450,6 +1420,9 @@ async function moveLessonTo(courseId, lessonId = '') {
 }
 
 function openNewModal(mode = 'lesson', courseId = '') {
+  Studio.closeMenu();
+  state.modalReturn = document.activeElement;
+  $('#newModal').inert = false;
   modalMode = mode;
   modalCourse = courseId;
   const isCourse = mode === 'course';
@@ -1460,7 +1433,7 @@ function openNewModal(mode = 'lesson', courseId = '') {
   $('#newCourseField').classList.toggle('hidden', isCourse);
   $('#newTip').textContent = isCourse
     ? '课程用来把同一门课的多堂课收在一起，方便期末合并成一份总复习。'
-    : '一个课堂 = 这节课的所有讲义 + 所有录音，可以放多份。';
+    : '讲义、录音可以单独导入，也可以一起用。还可以不导入材料，直接手写卡片。';
   $('#btnConfirmNew').textContent = isCourse ? '创建课程' : '创建课堂';
 
   if (!isCourse) {
@@ -1476,6 +1449,10 @@ function openNewModal(mode = 'lesson', courseId = '') {
 }
 
 function closeNewModal() {
+  if ($('#btnConfirmNew').disabled) return;
+  assignAfterCreate = '';
+  if ($('#newModal').classList.contains('open')) state.modalReturn?.focus();
+  $('#newModal').inert = true;
   $('#newModal').classList.remove('open');
   $('#newModal').setAttribute('aria-hidden', 'true');
   if (!$('#drawer').classList.contains('open')) $('#scrim').classList.remove('show');
@@ -1484,6 +1461,7 @@ function closeNewModal() {
 async function confirmSubmit() {
   const name = $('#newName').value.trim();
   const btn = $('#btnConfirmNew');
+  if (btn.disabled) return;
   btn.disabled = true;
 
   if (modalMode === 'course') {
@@ -1517,15 +1495,20 @@ async function confirmSubmit() {
   btn.disabled = false;
   if (!d.ok) { toast(d.error || '创建失败', 'err'); return; }
   closeNewModal();
+  Studio.address(d.lesson.id);
   await loadAll(d.lesson.id);
-  toast('课堂已创建，导入讲义和录音');
+  toast('课堂已创建，可导入讲义、录音或手写卡片');
 }
 
 /* 自定义确认框，替代原生 confirm */
 function confirmDialog(title, body, okLabel = '确定') {
   return new Promise(resolve => {
+    const before = document.activeElement;
     const wrap = document.createElement('div');
     wrap.className = 'modal open';
+    wrap.setAttribute('role', 'alertdialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-label', title);
     wrap.innerHTML = `
       <div class="modal-card narrow">
         <div class="modal-head"><h2>${esc(title)}</h2></div>
@@ -1540,6 +1523,7 @@ function confirmDialog(title, body, okLabel = '确定') {
 
     const done = v => {
       wrap.remove();
+      before?.focus();
       if (!$('#drawer').classList.contains('open') && !$('#newModal').classList.contains('open')) {
         $('#scrim').classList.remove('show');
       }
@@ -1548,7 +1532,7 @@ function confirmDialog(title, body, okLabel = '确定') {
     wrap.querySelector('[data-act="no"]').onclick = () => done(false);
     wrap.querySelector('[data-act="yes"]').onclick = () => done(true);
     wrap.onclick = e => { if (e.target === wrap) done(false); };
-    setTimeout(() => wrap.querySelector('[data-act="yes"]').focus(), 60);
+    wrap.querySelector('[data-act="no"]').focus();
   });
 }
 
@@ -1563,6 +1547,8 @@ function startRename(el, current, onDone) {
   sel.addRange(range);
 
   const finish = async save => {
+    el.onblur = null;
+    el.onkeydown = null;
     el.contentEditable = 'false';
     const value = el.textContent.trim();
     if (save && value && value !== current) await onDone(value);
@@ -1570,7 +1556,7 @@ function startRename(el, current, onDone) {
   };
   el.onblur = () => finish(true);
   el.onkeydown = e => {
-    if (e.key === 'Enter') { e.preventDefault(); el.blur(); }
+    if (!e.isComposing && e.key === 'Enter') { e.preventDefault(); el.blur(); }
     if (e.key === 'Escape') { e.preventDefault(); el.onblur = null; finish(false); }
   };
 }
@@ -1581,8 +1567,8 @@ function bindDrop(dropSel, inputSel, kind) {
   const drop = $(dropSel);
   const input = $(inputSel);
 
-  drop.addEventListener('click', () => {
-    if (!state.lesson) return;
+  drop.addEventListener('click', e => {
+    if (e.target === input || !state.lesson || RUNNING.includes(state.lesson.status)) return;
     input.click();
   });
   input.addEventListener('change', () => {
@@ -1618,38 +1604,47 @@ function bind() {
   $('#btnCancelNew').onclick = closeNewModal;
   $('#btnConfirmNew').onclick = confirmSubmit;
   $('#newName').addEventListener('keydown', e => {
-    if (e.key === 'Enter') confirmSubmit();
+    if (!e.isComposing && e.key === 'Enter') confirmSubmit();
   });
 
   $('#btnRun').onclick = () => runLesson(false);
   $('#btnCancel').onclick = cancelLesson;
-  $('#btnStaleRun').onclick = () => runLesson(true);
+  $('#btnStaleRun').onclick = () => runLesson(false);
 
   $('#btnRename').onclick = () => {
     if (!state.lesson) return;
-    startRename($('#lessonName'), state.lesson.name, async name => {
-      await api(`/api/lessons/${state.lesson.id}`, {
+    const item = state.lesson;
+    startRename($('#lessonName'), item.name, async name => {
+      const result = await api(`/api/lessons/${item.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
       });
+      if (!result.ok) {
+        if (state.lesson?.id === item.id) $('#lessonName').textContent = item.name;
+        return toast(result.error || '重命名失败', 'err');
+      }
       toast('已重命名', 'ok');
-      await loadAll(state.lesson.id);
+      if (state.lesson?.id === item.id) await loadAll();
     });
   };
   $('#lessonName').ondblclick = () => $('#btnRename').click();
 
   $('#btnRenameCourse').onclick = () => {
     if (!state.course) return;
-    startRename($('#courseName'), state.course.name, async name => {
-      await api(`/api/courses/${state.course.id}`, {
+    const item = state.course;
+    startRename($('#courseName'), item.name, async name => {
+      const result = await api(`/api/courses/${item.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),
       });
+      if (!result.ok) {
+        if (state.course?.id === item.id) $('#courseName').textContent = item.name;
+        return toast(result.error || '重命名失败', 'err');
+      }
       toast('已重命名', 'ok');
-      state.course.name = name;
-      await loadAll();
+      if (state.course?.id === item.id) await loadAll();
     });
   };
 
@@ -1663,8 +1658,8 @@ function bind() {
     const ok = await confirmDialog(
       `删除课程「${c.name}」？`,
       n
-        ? `这门课下的 ${n} 堂课不会被删除，会回到「未分类」，之后随时能再归到别的课程。`
-        : '这门课下还没有课堂，删除后不可恢复。',
+        ? `这门课下的 ${n} 堂课不会被删除，会回到「未分类」，之后随时能再归到别的课程。本课程的往年真题将不再显示。`
+        : '删除后不可恢复，这门课程的往年真题将不再显示。',
       '删除课程'
     );
     if (!ok) return;
@@ -1735,9 +1730,12 @@ function bind() {
   });
 
   document.addEventListener('keydown', e => {
+    if ($('dialog[open]') || e.isComposing) return;
     const meta = e.metaKey || e.ctrlKey;
     if (meta && e.key.toLowerCase() === 'k') {
       e.preventDefault();
+      if ($('.modal.open, .drawer.open')) return;
+      Studio.menu(true);
       search.focus();
       search.select();
       return;
@@ -1759,11 +1757,15 @@ function bind() {
 
 async function init() {
   bind();
+  bindUpdateFeatures();
+  Studio.bind();
+  Study.bind();
 
   const want = new URLSearchParams(location.search).get('mode');
   if (want === 'detailed' || want === 'extreme') state.pendingMode = want;
 
   const health = await api('/api/health');
+  state.health = health;
   if (health && health.version) {
     $('#sideVer').textContent = `v${health.version}`;
     $('#aboutVer').textContent =
@@ -1771,7 +1773,7 @@ async function init() {
   }
 
   await loadConfig();
-  await loadAll();
+  await loadAll(new URLSearchParams(location.search).get('lesson'));
 
   if (!state.lessons.length) showWelcome();
 
@@ -1781,3 +1783,168 @@ async function init() {
 }
 
 init();
+
+
+async function loadTranscriptView(view) {
+  const l = state.lesson;
+  if (!l?.has_transcript) return;
+  Studio.panel('transcript', false);
+  const request = ++state.transcriptRequest, body = $('#transcriptBody');
+  state.transcriptText = null;
+  $('#transcriptFind').classList.add('hidden');
+  body.classList.remove('hidden');
+  $('#btnTranscript').setAttribute('aria-expanded','true');
+  body.textContent = '加载逐字稿…';
+  $('#btnTranscriptDownload').disabled = true;
+  const d = await api(`/api/lessons/${l.id}/transcript?view=${view}`);
+  if (request !== state.transcriptRequest || state.lesson?.id !== l.id || state.view !== 'lesson') return;
+  if (!d.ok) { body.textContent = d.error + '，点击上方稿件版本重试。'; return; }
+  $('#btnTranscriptDownload').disabled = false;
+  state.transcriptView = view;
+  state.transcriptVersion = d.version;
+  state.transcriptText = d.text || '';
+  state.transcriptRows = d.segments || [];
+  $$('[data-transcript-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.transcriptView === view)));
+  const empty = view === 'raw' ? '暂无转录' : !d.has_cleaned ? '尚未筛选逐字稿' :
+    view === 'removed' ? '没有剔除的段落' : '没有保留的段落，请到已剔除中恢复';
+  body.innerHTML = state.transcriptRows.length ?
+    state.transcriptRows.map((row, i) => Studio.segment(l, row, view, i)).join('') :
+    transcriptHtml(d.text || empty);
+  if (view === 'clean' && !d.has_cleaned) body.insertAdjacentHTML('afterbegin', '<p class="hint">尚未筛选，显示当前完整内容。</p>');
+  $('#transcriptFind').classList.remove('hidden');
+  body.scrollTop = 0;
+  Studio.find();
+}
+
+function bindUpdateFeatures() {
+  $('#batchFiles').onchange=()=>{
+    const files=[...$('#batchFiles').files];
+    $('#batchRows').innerHTML=files.map((file,i)=>{
+      const name=file.name.replace(/\.[^.]+$/,'').replace(/[_ -](录音|音频|讲义|课件)$/,'');
+      return `<label class="batch-row"><span>${esc(file.name)}</span><input data-batch-group="${i}" value="${esc(name)}" placeholder="课堂名称"></label>`;
+    }).join('');
+  };
+  $('#btnBatchImport').onclick=async()=>{
+    const course=state.course; if (!course || state.view !== 'course') return;
+    const files=[...$('#batchFiles').files];
+    if (files.some(file => !file.size || !/\.(pdf|ppt|pptx|doc|docx|md|markdown|txt|mp3|wav|m4a|aac|ogg|flac|amr|wma|opus|webm|mp4|mov|mkv)$/i.test(file.name))) {
+      toast('有空文件或不支持的文件。请检查后重新选择，尚未创建课堂。', 'err'); return;
+    }
+    if (!files.length || files.length>50) { toast('每次选择 1 至 50 个文件','err'); return; }
+    const groups=new Map();
+    for (let i=0;i<files.length;i++) {
+      const name=$(`[data-batch-group="${i}"]`).value.trim();
+      if (!name) { toast('请为每个文件填写课堂名称','err'); return; }
+      if (!groups.has(name)) groups.set(name,[]);
+      groups.get(name).push(files[i]);
+    }
+    const controls=$$('#batchImport input,#batchImport button'); controls.forEach(el=>el.disabled=true);
+    let completed=0;
+    try {
+      for (const [name,entries] of groups) {
+        $('#batchProgress').textContent=`正在导入 ${completed+1}/${groups.size}：${name}`;
+        const created=await api('/api/lessons',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,course_id:course.id})});
+        if (!created.ok) throw new Error(created.error || '建课失败');
+        for (const kind of ['materials','audios']) {
+          const selected=entries.filter(file=>/\.(pdf|ppt|pptx|doc|docx|md|markdown|txt)$/i.test(file.name)===(kind==='materials'));
+          if (!selected.length) continue;
+          const form=new FormData(); selected.forEach(file=>form.append('files',file));
+          const uploaded=await api(`/api/lessons/${created.lesson.id}/${kind}`,{method:'POST',body:form});
+          if (!uploaded.ok || uploaded.rejected?.length) throw new Error(uploaded.error || uploaded.rejected?.[0]?.reason || '上传失败');
+        }
+        completed++;
+      }
+      $('#batchProgress').textContent=`已导入 ${completed} 堂课，可逐堂核对后开始分析。`;
+      $('#batchFiles').value=''; $('#batchRows').textContent='';
+    } catch(error) { $('#batchProgress').textContent=`已完整导入 ${completed} 堂课；当前课堂保留已收到的文件。${error.message}`; }
+    finally {
+      controls.forEach(el => el.disabled = false);
+      if (state.view !== 'course' || state.course?.id !== course.id) {
+        toast(`《${course.name}》：${$('#batchProgress').textContent}`);
+        $('#batchFiles').value = '';
+        $('#batchRows').replaceChildren();
+        $('#batchProgress').textContent = '';
+      }
+      await loadAll();
+    }
+  };
+  $('#btnAddImage').onclick=async()=>{
+    const l = state.lesson;
+    if (!l) return;
+    const d=await api(`/api/lessons/${state.lesson.id}/images/add`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:$('#imageUrl').value.trim(),caption:$('#imageCaption').value.trim(),point:Number($('#imagePoint').value)})});
+    if (!d.ok) { toast(d.error,'err'); return; }
+    const exported=await api(`/api/lessons/${l.id}/export`,{method:'POST'});
+    if (!exported.ok) { toast(exported.error,'err'); return; }
+    if (state.lesson?.id !== l.id) return;
+    $('#imageUrl').value=''; $('#imageCaption').value='';
+    if (state.lesson?.id === l.id) await openLesson(l.id, true);
+  };
+  $('#btnFormulaEvidence').onclick=async()=>{
+    if (!state.lesson) return;
+    const l = state.lesson;
+    const pages=$('#formulaPages').value.split(/[,，\s]+/).filter(Boolean).map(Number);
+    const d=await api(`/api/lessons/${l.id}/formulas/recognize`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pages})});
+    if (!d.ok) { toast(d.error,'err'); return; }
+    if (state.lesson?.id === l.id) await openLesson(l.id, true);
+  };
+  for (const [id,stage] of [['btnTranscribe','transcribe'],['btnPreprocess','preprocess'],['btnExport','export']]) {
+    $('#'+id).onclick=async()=>{
+      if (!state.lesson) return;
+      const l = state.lesson;
+      const d=await api(`/api/lessons/${l.id}/${stage}`,{method:'POST'});
+      if (!d.ok) { toast(d.error,'err'); return; }
+      if (state.lesson?.id === l.id) await openLesson(l.id, true);
+    };
+  }
+  $('#laterMemory').onchange=async()=>{
+    if (!state.lesson) return;
+    const l = state.lesson;
+    const d=await api(`/api/lessons/${l.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({include_later_memory:$('#laterMemory').checked})});
+    if (state.lesson?.id !== l.id) return;
+    if (!d.ok) { $('#laterMemory').checked = !!l.include_later_memory; toast(d.error,'err'); }
+    else await openLesson(l.id, true);
+  };
+  document.addEventListener('click',async event=>{
+    const button=event.target.closest('[data-cache-image]');
+    if (!button || !state.lesson) return;
+    button.disabled=true;
+    const d=await api(`/api/lessons/${state.lesson.id}/images/cache`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:button.dataset.cacheImage})});
+    toast(d.ok ? d.message : d.error,d.ok?'ok':'err'); button.disabled=false;
+  });
+  $('#btnOrder').onclick=async()=>{
+    const l=state.lesson; if (!l) return;
+    const value=prompt('本课程中的授课顺序（正整数）',l.sequence || 1); if (value===null) return;
+    if (!Number.isSafeInteger(Number(value)) || Number(value) <= 0) { toast('课次必须是正整数', 'err'); return; }
+    const d=await api(`/api/lessons/${l.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({sequence:Number(value)})});
+    if (!d.ok) toast(d.error,'err'); else { toast('课次已更新'); if (state.lesson?.id === l.id) await loadAll(l.id); }
+  };
+  $$('[data-transcript-view]').forEach(button=>button.onclick=()=>loadTranscriptView(button.dataset.transcriptView));
+  $('#btnTranscriptDownload').onclick=()=>{ if (state.lesson) location.href=`/api/lessons/${state.lesson.id}/transcript/download?view=${state.transcriptView || 'raw'}`; };
+  $('#btnTranscriptJson').onclick=()=>{ if (state.lesson) location.href=`/api/lessons/${state.lesson.id}/transcript/download?format=json`; };
+  $('#transcriptBody').addEventListener('click',async event=>{
+    const button=event.target.closest('[data-segment-toggle],[data-segment-edit]'); if (!button || !state.lesson) return;
+    const l = state.lesson;
+    const id=button.dataset.segmentToggle || button.dataset.segmentEdit;
+    const data={version:state.transcriptVersion || ''};
+    if (button.dataset.segmentToggle) data.keep=button.dataset.keep==='true';
+    else { const row=state.transcriptRows.find(x=>x.id===id); const value=prompt('修订仅影响净化稿，原文保留',row.edited_text ?? row.text); if (value===null) return; data.text=value; }
+    const d=await api(`/api/lessons/${state.lesson.id}/transcript/segments/${encodeURIComponent(id)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    if (!d.ok) toast(d.error,'err');
+    else if (state.lesson?.id === l.id) await openLesson(l.id, true);
+  });
+  $('#revisionSelect').onchange=()=>{ state.contents={}; $('#resultBody').dataset.key=''; renderResult(); };
+  $('#btnSaveMemory').onclick=async()=>{
+    const c=state.course; if (!c) return;
+    const d=await api(`/api/courses/${c.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({memory_enabled:$('#memoryEnabled').checked,memory_notes:$('#memoryNotes').value})});
+    if (!d.ok) toast(d.error,'err'); else { Object.assign(c,d.course); toast('课程记忆设置已保存'); }
+  };
+  $('#btnViewMemory').onclick=async()=>{
+    if (!state.course) return;
+    const courseId=state.course.id;
+    const d=await api(`/api/courses/${courseId}/memory`);
+    if (state.view !== 'course' || state.course?.id !== courseId) return;
+    if (!d.ok) { toast(d.error,'err'); return; }
+    const box=$('#memorySources'); box.classList.remove('hidden');
+    box.textContent=d.memory.entries.map(e=>`《${e.lesson_name}》 ${e.title}\n${e.detail}\n来源：P${e.pages.join('、P')} ${e.timestamp}`).join('\n\n') || '尚无有出处的课程记忆，生成指导后自动更新。';
+  };
+}

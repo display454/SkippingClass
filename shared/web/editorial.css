@@ -1,0 +1,79 @@
+/* Reading desk · StyleKit Editorial adapted for an offline Chinese study tool.
+   Load after theme.css. Keep established semantic properties as aliases so
+   existing states, richtext, and controls share the same light/dark system. */
+:root {
+  --ed-paper: #f3efe4;
+  --ed-sheet: #fffdf6;
+  --ed-rail: #eae6d8;
+  --ed-ink: #242c25;
+  --ed-secondary: #404a3f;
+  --ed-muted: #586052;
+  --ed-rule: #d5d0c0;
+  --ed-rule-strong: #807a6b;
+  --ed-pine: #174b39;
+  --ed-pine-deep: #10392c;
+  --ed-pine-ink: #fffdf6;
+  --ed-pine-wash: #e7eee1;
+  --ed-marker: #a43e29;
+  --ed-marker-wash: #f8e8df;
+  --ed-focus: #765219;
+  --ed-serif: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", STSong, SimSun, Georgia, serif;
+  --ed-mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  --ed-radius: 3px;
+  --ed-gap: clamp(14px, 2.3vw, 32px);
+
+  --paper: var(--ed-paper);
+  --paper-2: var(--ed-rail);
+  --paper-3: var(--ed-pine-wash);
+  --card: var(--ed-sheet);
+  --ink: var(--ed-ink);
+  --ink-2: var(--ed-secondary);
+  --ink-3: var(--ed-muted);
+  --ink-4: var(--ed-muted);
+  --line: var(--ed-rule);
+  --line-soft: var(--ed-rule);
+  --accent: var(--ed-pine);
+  --accent-deep: var(--ed-pine-deep);
+  --accent-soft: var(--ed-pine-wash);
+  --on-solid: var(--ed-pine-ink);
+  --font-serif: var(--ed-serif);
+  --font-mono: var(--ed-mono);
+  --radius: var(--ed-radius);
+  --radius-lg: var(--ed-radius);
+  --shadow-pop: none;
+}
+/* light-dark keeps both an explicit override and system mode in one palette.
+   Theme values above are a conservative light fallback for older engines. */
+@supports (color: light-dark(black, white)) {
+  :root {
+    --ed-paper: light-dark(#f3efe4, #19211d);
+    --ed-sheet: light-dark(#fffdf6, #202a24);
+    --ed-rail: light-dark(#eae6d8, #161f1a);
+    --ed-ink: light-dark(#242c25, #f1eee1);
+    --ed-secondary: light-dark(#404a3f, #dce1d3);
+    --ed-muted: light-dark(#586052, #bac8b9);
+    --ed-rule: light-dark(#d5d0c0, #46564c);
+    --ed-rule-strong: light-dark(#807a6b, #82938a);
+    --ed-pine: light-dark(#174b39, #b5e3c5);
+    --ed-pine-deep: light-dark(#10392c, #d0eed7);
+    --ed-pine-ink: light-dark(#fffdf6, #11291d);
+    --ed-pine-wash: light-dark(#e7eee1, #2a3c30);
+    --ed-marker: light-dark(#a43e29, #f4a583);
+    --ed-marker-wash: light-dark(#f8e8df, #462b21);
+    --ed-focus: light-dark(#765219, #f4c585);
+  }
+}
+body { background: var(--ed-paper); }
+:where(button, a, input, textarea, select, summary, [tabindex], [contenteditable]):focus-visible {
+  outline: 2px solid var(--ed-focus);
+  outline-offset: 3px;
+}
+.btn-solid, .btn-solid:hover:not(:disabled) { color: var(--ed-pine-ink); }
+.btn-solid { background: var(--ed-pine); }
+.btn-solid:hover:not(:disabled) { background: var(--ed-pine-deep); }
+.btn-line { border-color: var(--ed-rule-strong); }
+.btn-line:hover:not(:disabled) { border-color: var(--ed-pine); color: var(--ed-pine); }
+::selection { background: var(--ed-pine-wash); color: var(--ed-ink); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

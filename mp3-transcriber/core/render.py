@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
@@ -160,6 +159,9 @@ def render_txt(meta: dict[str, Any], paragraphs: list[tuple[float, str]],
         "=" * 48,
         "",
     ]
+    if meta.get("note"):
+        note = re.sub(r"(?m)^> ?", "", str(meta["note"])).strip()
+        parts[5:5] = ["", note]
     if paragraphs:
         parts.extend(text for _, text in paragraphs)
     else:
@@ -230,7 +232,11 @@ def render_docx(
     info.paragraph_format.space_after = Pt(14)
     info_run = info.add_run(" · ".join(p for p in info_parts if p))
     info_run.font.size = Pt(8.5)
-    info_run.font.color.rgb = RGBColor(0x8A, 0x90, 0x9C)
+    info_run.font.color.rgb = RGBColor(0x59, 0x65, 0x63)
+    if meta.get("note"):
+        note = doc.add_paragraph(re.sub(r"(?m)^> ?", "", str(meta["note"])).strip())
+        note.runs[0].font.color.rgb = RGBColor(0x65, 0x4E, 0x25)
+        note.runs[0].font.size = Pt(9)
 
     # 文字稿
     h = doc.add_paragraph()

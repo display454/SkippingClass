@@ -2,7 +2,7 @@
    ------------------------------------------------------------
    两个应用共用同一套 token 与基础控件，避免各写一套导致观感分裂。
    取向：这是一份要读进去的资料，不是一个操作面板。
-   米白纸底 + 墨色文字 + 暖棕强调；长文用衬线，界面用无衬线；
+   米白纸底 + 墨色文字 + 松绿强调；长文用衬线，界面用无衬线；
    层级靠细线与留白，不靠阴影和渐变。
 
    主题：默认跟随系统，<html data-theme="light|dark"> 可强制切换。
@@ -12,23 +12,23 @@
 :root {
   color-scheme: light;
 
-  --paper: #fbfaf7;
-  --paper-2: #f5f2ec;
-  --paper-3: #eee9df;
-  --card: #ffffff;
+  --paper: #f7f7f0;
+  --paper-2: #eeefe6;
+  --paper-3: #e5e9df;
+  --card: #fffefa;
 
-  --ink: #23201b;
-  --ink-2: #5b5347;
-  --ink-3: #948b7c;
-  --ink-4: #b6ae9f;
-  --on-solid: #fdfcf9;
+  --ink: #1d2d29;
+  --ink-2: #364b44;
+  --ink-3: #52645b;
+  --ink-4: #5b6b62;
+  --on-solid: #ffffff;
 
-  --line: #e4ded2;
-  --line-soft: #efeae0;
+  --line: #d5ddd2;
+  --line-soft: #e8ece4;
 
-  --accent: #8a6a45;
-  --accent-deep: #6d5133;
-  --accent-soft: #f4eee3;
+  --accent: #216454;
+  --accent-deep: #174d41;
+  --accent-soft: #e6f1e9;
 
   --ok: #4e6b58;
   --ok-soft: #eaf0ea;
@@ -43,35 +43,38 @@
                 Georgia, "SimSun", serif;
   --font-mono: "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
 
-  --radius: 6px;
-  --radius-lg: 10px;
+  --radius: 9px;
+  --radius-lg: 15px;
   --shadow-pop: 0 18px 48px rgba(50, 42, 30, .13), 0 2px 8px rgba(50, 42, 30, .06);
   --scrim: rgba(43, 36, 28, .28);
   --knob: #ffffff;
   --track: #d8d0c0;
+  --highlight: #f8df98;
+  --highlight-strong: #f0c461;
+  --highlight-ink: #342c16;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    --paper: #17150f;
-    --paper-2: #121009;
-    --paper-3: #2a261e;
-    --card: #1e1b15;
+    --paper: #171e1a;
+    --paper-2: #202823;
+    --paper-3: #28352e;
+    --card: #202b25;
 
-    --ink: #e9e3d6;
-    --ink-2: #b4aa99;
-    --ink-3: #877d6d;
-    --ink-4: #645b4e;
-    --on-solid: #16130e;
+    --ink: #ecf3e9;
+    --ink-2: #d3e0d4;
+    --ink-3: #b9cabd;
+    --ink-4: #abbbb0;
+    --on-solid: #12271e;
 
-    --line: #332e26;
-    --line-soft: #26221b;
+    --line: #42554b;
+    --line-soft: #35483e;
 
-    --accent: #c9a273;
-    --accent-deep: #dfbc90;
-    --accent-soft: #2c261d;
+    --accent: #a1dac1;
+    --accent-deep: #c0ead7;
+    --accent-soft: #29463a;
 
     --ok: #83a892;
     --ok-soft: #1f2a23;
@@ -84,29 +87,32 @@
     --scrim: rgba(0, 0, 0, .55);
     --knob: #cfc7b6;
     --track: #443c30;
+    --highlight: #78602e;
+    --highlight-strong: #926c2f;
+    --highlight-ink: #fff9e8;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --paper: #17150f;
-  --paper-2: #121009;
-  --paper-3: #2a261e;
-  --card: #1e1b15;
+  --paper: #171e1a;
+  --paper-2: #202823;
+  --paper-3: #28352e;
+  --card: #202b25;
 
-  --ink: #e9e3d6;
-  --ink-2: #b4aa99;
-  --ink-3: #877d6d;
-  --ink-4: #645b4e;
-  --on-solid: #16130e;
+  --ink: #ecf3e9;
+  --ink-2: #d3e0d4;
+  --ink-3: #b9cabd;
+  --ink-4: #abbbb0;
+  --on-solid: #12271e;
 
-  --line: #332e26;
-  --line-soft: #26221b;
+  --line: #42554b;
+  --line-soft: #35483e;
 
-  --accent: #c9a273;
-  --accent-deep: #dfbc90;
-  --accent-soft: #2c261d;
+  --accent: #a1dac1;
+  --accent-deep: #c0ead7;
+  --accent-soft: #29463a;
 
   --ok: #83a892;
   --ok-soft: #1f2a23;
@@ -119,6 +125,9 @@
   --scrim: rgba(0, 0, 0, .55);
   --knob: #cfc7b6;
   --track: #443c30;
+  --highlight: #78602e;
+  --highlight-strong: #926c2f;
+  --highlight-ink: #fff9e8;
 }
 
 /* ---------- 基础 ---------- */

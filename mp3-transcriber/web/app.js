@@ -8,6 +8,16 @@ const state = {
   cards: new Map(),
   previewTab: 'rendered',
   previewContent: '',
+  previewData: null,
+  previewRequest: null,
+  matchIndex: -1,
+  playerAvailable: false,
+  currentCue: null,
+  activeLayer: null,
+  opener: null,
+  uploading: false,
+  connecting: false,
+  ffmpeg: null,
   polling: null,
 };
 
@@ -39,6 +49,7 @@ const DL_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stro
 /* 复制到剪贴板：把转录稿直接粘进笔记/文档，比下载再打开快 */
 function copyText(text) {
   const fallback = () => {
+    const opener = document.activeElement;
     const ta = document.createElement('textarea');
     ta.value = text;
     ta.style.position = 'fixed';
@@ -48,6 +59,7 @@ function copyText(text) {
     let ok = false;
     try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
     ta.remove();
+    if (opener?.isConnected) opener.focus();
     return ok;
   };
 
@@ -70,7 +82,8 @@ function renderEngines(readyMap) {
   box.innerHTML = state.catalog.map(p => {
     const ready = readyMap ? !!readyMap[p.id] : true;
     return `
-      <label class="engine-card ${p.id === state.provider ? 'active' : ''}" data-id="${p.id}">
+      <button type="button" class="engine-card ${p.id === state.provider ? 'active' : ''}" data-id="${p.id}"
+              aria-pressed="${p.id === state.provider}">
         <div class="ec-top">
           <span class="ec-name">${esc(p.name)}</span>
           <i class="ec-dot ${ready ? 'ok' : ''}"></i>
@@ -80,13 +93,16 @@ function renderEngines(readyMap) {
           <span>${p.supports_timestamps ? '带时间戳' : '无时间戳'}</span>
           <span>单段 ≤ ${p.max_segment_minutes} 分</span>
         </div>
-      </label>`;
+      </button>`;
   }).join('');
 
   $$('.engine-card', box).forEach(card => {
     card.onclick = () => {
       state.provider = card.dataset.id;
-      $$('.engine-card', box).forEach(c => c.classList.toggle('active', c === card));
+      $$('.engine-card', box).forEach(c => {
+        c.classList.toggle('active', c === card);
+        c.setAttribute('aria-pressed', String(c === card));
+      });
       applyEnginePanels();
     };
   });
@@ -97,8 +113,8 @@ function applyEnginePanels() {
     block.classList.toggle('hidden', block.dataset.engine !== state.provider);
   });
   const spec = state.catalog.find(p => p.id === state.provider);
-  const label = spec ? spec.name : state.provider;
-  $('#dzEngine').textContent = label;
+  const active = state.config?.provider || state.provider;
+  $('#dzEngine').textContent = state.catalog.find(p => p.id === active)?.name || active;
 
   if (spec) {
     const userSeg = Number($('#segmentMinutes').value);
@@ -114,6 +130,7 @@ async function loadHealth() {
   try {
     const r = await fetch('/api/health');
     const d = await r.json();
+    state.ffmpeg = d.ffmpeg;
     const chip = $('#chipEngine');
     if (d.ffmpeg) {
       chip.textContent = 'FFmpeg 就绪';
@@ -148,12 +165,16 @@ function updateStatusChips(cfg) {
     chipKey.textContent = '引擎就绪';
     chipKey.className = 'chip ok';
   } else {
-    chipKey.textContent = '未配置凭证';
+    chipKey.textContent = '引擎未就绪';
     chipKey.className = 'chip err';
   }
 
-  // 引擎没配好时在拖拽区下面挂一条提示，不要自动弹设置抽屉抢焦点
+  const local = ['sensevoice', 'local'].includes(cfg.provider);
+  $('#pipelineNotice').textContent = cfg.mock ? ' · 演示模式不会识别真实内容'
+    : local ? ' · 配置完成后在本机识别' : ' · 使用配置的识别服务，录音将发送给该服务';
   $('#setupNote').classList.toggle('hidden', !!cfg.ready || !!cfg.mock);
+  $('#setupNote span').textContent = local ? '当前本地引擎尚未就绪，请检查模型和依赖。'
+    : '当前识别引擎尚未就绪，请先配置服务或开启演示模式。';
 }
 
 function applyConfigToForm(cfg) {
@@ -167,10 +188,11 @@ function applyConfigToForm(cfg) {
   updateModeTip((v.mode || 'standard') === 'flash');
   $('#modelVersion').value = (v.resource_id || '').includes('seedasr') ? '20' : '10';
   $('#volcApiKey').value = '';
-  $('#volcApiKey').placeholder = v.api_key ? `已配置 ${v.api_key}（留空不修改）` : '粘贴控制台的 API Key';
-  $('#volcAppId').value = v.app_id || '';
+  $('#volcApiKey').placeholder = v.has_api_key ? '已配置（留空不修改）' : '粘贴控制台的 API Key';
+  $('#volcAppId').value = '';
+  $('#volcAppId').placeholder = v.has_app_id ? '已配置（留空不修改）' : '例如 1234567890';
   $('#volcAccessKey').value = '';
-  $('#volcAccessKey').placeholder = v.access_key ? `已配置 ${v.access_key}（留空不修改）` : '旧版控制台的 Access Token';
+  $('#volcAccessKey').placeholder = v.has_access_key ? '已配置（留空不修改）' : '旧版控制台的 Access Token';
   $('#enableItn').checked = !!v.enable_itn;
   $('#enablePunc').checked = !!v.enable_punc;
   $('#enableDdc').checked = !!v.enable_ddc;
@@ -179,7 +201,7 @@ function applyConfigToForm(cfg) {
   // OpenAI 兼容
   const o = P.openai || {};
   $('#oaiApiKey').value = '';
-  $('#oaiApiKey').placeholder = o.api_key ? `已配置 ${o.api_key}（留空不修改）` : 'sk-...';
+  $('#oaiApiKey').placeholder = o.has_api_key ? '已配置（留空不修改）' : 'sk-...';
   $('#oaiBaseUrl').value = o.base_url || 'https://api.openai.com/v1';
   $('#oaiModel').value = o.model || 'whisper-1';
   $('#oaiPrompt').value = o.prompt || '';
@@ -187,7 +209,7 @@ function applyConfigToForm(cfg) {
   // 百炼
   const d = P.dashscope || {};
   $('#dsApiKey').value = '';
-  $('#dsApiKey').placeholder = d.api_key ? `已配置 ${d.api_key}（留空不修改）` : 'sk-...';
+  $('#dsApiKey').placeholder = d.has_api_key ? '已配置（留空不修改）' : 'sk-...';
   $('#dsBaseUrl').value = d.base_url || 'https://dashscope.aliyuncs.com/compatible-mode/v1';
   $('#dsModel').value = d.model || 'qwen3-asr-flash';
 
@@ -293,103 +315,177 @@ async function saveConfig() {
     providers: { volc, openai, dashscope, local, sensevoice },
   };
 
-  const r = await fetch('/api/config', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const d = await r.json();
-  if (!d.ok) { toast('保存失败', true); return; }
-
-  state.config = d.config;
-  state.provider = d.config.provider;
-  applyConfigToForm(d.config);
-  updateStatusChips(d.config);
-  toast('设置已保存');
-  closeDrawer();
+  const button = $('#btnSave');
+  button.disabled = true;
+  try {
+    const r = await fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const d = await r.json();
+    if (!r.ok || !d.ok) { toast(d.error || '保存失败', true); return; }
+    state.config = d.config;
+    state.provider = d.config.provider;
+    applyConfigToForm(d.config);
+    updateStatusChips(d.config);
+    toast('设置已保存');
+    closeDrawer();
+  } catch {
+    toast('无法连接本地服务，设置未保存', true);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 /* ---------------- 上传 ---------------- */
 
-function uploadFiles(files) {
+function uploadFeedback(summary, rejected = [], isError = false) {
+  const box = $('#uploadFeedback');
+  box.textContent = summary;
+  box.classList.toggle('is-error', isError);
+  if (rejected.length) {
+    const list = document.createElement('ul');
+    for (const item of rejected) {
+      const line = document.createElement('li');
+      line.textContent = `${item.name || '未命名文件'}：${item.reason}`;
+      list.append(line);
+    }
+    box.append(list);
+  }
+  box.classList.remove('hidden');
+}
+
+async function uploadFiles(files) {
   if (!files || !files.length) return;
+  if (state.uploading) { toast('上一批文件正在导入，请稍候'); return; }
+  if (state.ffmpeg === false) {
+    uploadFeedback('未检测到 FFmpeg，安装后重启应用再导入。', [], true);
+    return;
+  }
+  if (state.config && !state.config.ready && !state.config.mock) {
+    uploadFeedback('请先在设置里配置识别引擎，或启用演示模式。文件尚未导入。', [], true);
+    return;
+  }
 
   const fd = new FormData();
   for (const f of files) fd.append('files', f);
-
+  state.uploading = true;
+  const button = $('#btnPickFile');
+  button.disabled = true;
   const bar = $('#dzProgress');
+  const setProgress = percent => { bar.firstElementChild.style.width = `${percent}%`; };
+  uploadFeedback(`正在导入 ${files.length} 个文件…`);
   bar.classList.add('show');
-  bar.firstElementChild.style.width = '0%';
+  setProgress(0);
 
-  const xhr = new XMLHttpRequest();
-  xhr.open('POST', '/api/upload');
-  xhr.upload.onprogress = (e) => {
-    if (e.lengthComputable) {
-      bar.firstElementChild.style.width = `${(e.loaded / e.total) * 100}%`;
+  try {
+    // 上传进度需要 XHR，shared/security.js 只拦截 fetch，故在这里显式加令牌。
+    const tokenResponse = await fetch('/api/security', { cache: 'no-store' });
+    if (!tokenResponse.ok) throw new Error('无法建立本机会话，请刷新重试。');
+    const {token} = await tokenResponse.json();
+    if (!token) throw new Error('本机会话已失效，请刷新重试。');
+    const result = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/upload');
+      xhr.setRequestHeader('X-CSRF-Token', token);
+      xhr.responseType = 'json';
+      xhr.upload.onprogress = e => {
+        if (e.lengthComputable) setProgress(Math.round(e.loaded / e.total * 100));
+      };
+      xhr.onload = () => resolve({ status: xhr.status, data: xhr.response || {} });
+      xhr.onerror = () => reject(new Error('导入失败，请检查本地服务是否仍在运行。'));
+      xhr.send(fd);
+    });
+    const d = result.data;
+    if (result.status >= 400 || !d.ok) {
+      throw new Error(d.error || `导入失败（${result.status}）`);
     }
-  };
-  xhr.onload = () => {
-    bar.firstElementChild.style.width = '100%';
-    setTimeout(() => { bar.classList.remove('show'); bar.firstElementChild.style.width = '0%'; }, 500);
-
-    let d = {};
-    try { d = JSON.parse(xhr.responseText); } catch (e) { /* ignore */ }
-
-    if (xhr.status >= 400 || !d.ok) {
-      toast(d.error || `上传失败（${xhr.status}）`, true);
-      return;
-    }
-    (d.rejected || []).forEach(r => toast(`${r.name}：${r.reason}`, true));
-    if (d.accepted && d.accepted.length) {
-      toast(`已加入队列：${d.accepted.length} 个文件`);
-      refreshJobs();
-    }
-  };
-  xhr.onerror = () => {
+    const rejected = d.rejected || [];
+    const accepted = d.accepted?.length || 0;
+    uploadFeedback(accepted ? `已加入队列：${accepted} 个文件${rejected.length ? `；${rejected.length} 个未导入。` : '。'}`
+                            : '没有文件加入队列。', rejected, !accepted);
+    if (accepted) refreshJobs();
+  } catch (e) {
+    uploadFeedback(e.message || '导入失败。', [], true);
+  } finally {
     bar.classList.remove('show');
-    toast('上传出错，请检查服务是否仍在运行', true);
-  };
-  xhr.send(fd);
+    setProgress(0);
+    button.disabled = false;
+    state.uploading = false;
+  }
 }
 
 /* ---------------- 任务列表 ---------------- */
 
-async function refreshJobs() {
-  try {
-    const r = await fetch('/api/jobs');
-    state.jobs = await r.json();
-    renderJobs();
-  } catch (e) { /* 服务重启中 */ }
+function setJobConnection(message) {
+  $('#jobStatus').textContent = message;
+  $('#jobStatus').classList.toggle('hidden', !message);
 }
 
+async function refreshJobs() {
+  if (state.connecting) return;
+  state.connecting = true;
+  try {
+    const r = await fetch('/api/jobs');
+    if (!r.ok) throw new Error();
+    const jobs = await r.json();
+    if (!Array.isArray(jobs)) throw new Error();
+    state.jobs = jobs;
+    renderJobs();
+    setJobConnection('');
+  } catch {
+    setJobConnection('本地服务暂时未连接。已有记录可能还未更新，连接恢复后会自动刷新。');
+  } finally {
+    state.connecting = false;
+  }
+}
+
+const terminalStatuses = new Set(['done', 'failed', 'canceled']);
 function renderJobs() {
   const container = $('#jobs');
-  $('#taskCount').textContent = state.jobs.length;
-  $('#emptyState').classList.toggle('show', state.jobs.length === 0);
-
+  const word = $('#taskSearch').value.trim().toLocaleLowerCase();
+  const filter = $('#taskFilter').value;
+  const matches = new Set();
   const seen = new Set();
   for (const job of state.jobs) {
     seen.add(job.id);
+    const visible = (!word || job.filename.toLocaleLowerCase().includes(word))
+      && (filter === 'all' || (filter === 'working' && !terminalStatuses.has(job.status))
+          || (filter === 'exception' && ['failed', 'canceled'].includes(job.status)) || filter === job.status);
+    if (visible) matches.add(job.id);
     let el = state.cards.get(job.id);
     if (!el) {
       el = buildCard();
       state.cards.set(job.id, el);
-      container.appendChild(el);
     }
+    // Preserve focused buttons on polling; insert only cards whose order changed.
+    if (container.children[seen.size - 1] !== el) container.insertBefore(el, container.children[seen.size - 1] || null);
+    el.classList.toggle('hidden', !visible);
     updateCard(el, job);
   }
   for (const [id, el] of state.cards) {
     if (!seen.has(id)) { el.remove(); state.cards.delete(id); }
   }
+
+  const narrowed = !!word || filter !== 'all';
+  $('#taskCount').setAttribute('aria-label', narrowed ? '筛选后的任务数' : '任务总数');
+  $('#taskCount').textContent = narrowed ? `${matches.size} / ${state.jobs.length}` : state.jobs.length;
+  $('#emptyState').classList.toggle('show', !matches.size);
+  $('#emptyMessage').textContent = narrowed ? '没有找到匹配的录音。'
+    : '还没有录音，导入后可以在这里查找和复听。';
+  $('#btnResetFilters').classList.toggle('hidden', !narrowed || !!matches.size);
+  $('#btnDownloadAll').disabled = !state.jobs.some(j => j.status === 'done' && j.outputs.length);
+  $('#btnClearDone').disabled = !state.jobs.some(j => terminalStatuses.has(j.status));
 }
 
 function buildCard() {
-  const el = document.createElement('div');
+  const el = document.createElement('article');
   el.className = 'job';
   el.innerHTML = `
-    <div class="job-icon"><span class="ext"></span></div>
+    <div class="job-icon" aria-hidden="true"><span class="ext"></span></div>
     <div class="job-main">
-      <div class="job-title"><span class="job-name"></span></div>
+      <h3 class="job-title"><span class="job-name"></span></h3>
       <div class="job-meta"></div>
       <div class="bar"><i></i></div>
       <div class="job-status">
@@ -405,6 +501,7 @@ function buildCard() {
 
 function updateCard(el, job) {
   $('.job-name', el).textContent = job.filename;
+  $('.job-name', el).title = job.filename;
   $('.ext', el).textContent = (job.filename.split('.').pop() || '?').slice(0, 4);
 
   const metaParts = [];
@@ -412,7 +509,9 @@ function updateCard(el, job) {
   if (job.duration > 0) metaParts.push(job.duration_text);
   if (job.segments_total > 0) metaParts.push(`${job.segments_done}/${job.segments_total} 段`);
   if (job.engine) metaParts.push(job.engine);
+  if (job.demo) metaParts.push('演示文字');
   if (job.estimated_time) metaParts.push('时间轴估算');
+  if (job.created > 0) metaParts.push(new Date(job.created * 1000).toLocaleDateString('zh-CN'));
   $('.job-meta', el).innerHTML = metaParts.map(esc).join('<span class="dot"></span>');
 
   const bar = $('.bar', el);
@@ -423,7 +522,7 @@ function updateCard(el, job) {
   else bar.classList.add('striped');
 
   const badge = $('.badge', el);
-  badge.textContent = job.status_label;
+  badge.textContent = job.cancel_requested ? '正在取消' : job.status_label;
   badge.className = 'badge';
   if (job.status === 'done') badge.classList.add('done');
   else if (job.status === 'failed') badge.classList.add('failed');
@@ -466,6 +565,10 @@ function renderActions(el, job) {
   };
 
   if (job.status === 'done') {
+    const view = mkBtn('预览', () => openPreview(job));
+    view.classList.add('dl-primary');
+    view.setAttribute('aria-label', `预览 ${job.filename}`);
+    box.append(view);
     (job.outputs || []).forEach(fmt => {
       box.appendChild(mkBtn(FMT_LABEL[fmt] || fmt, () => {
         window.location.href = `/api/download/${job.id}/${fmt}`;
@@ -474,12 +577,11 @@ function renderActions(el, job) {
     box.appendChild(mkBtn('压缩包', () => {
       window.location.href = `/api/download/${job.id}/zip`;
     }));
-    box.appendChild(mkBtn('预览', () => openPreview(job)));
-
     const del = document.createElement('button');
     del.className = 'icon-btn';
     del.textContent = '✕';
     del.title = '删除任务';
+    del.setAttribute('aria-label', `删除 ${job.filename}`);
     del.onclick = () => deleteJob(job.id);
     box.appendChild(del);
     return;
@@ -495,40 +597,52 @@ function renderActions(el, job) {
     return;
   }
 
-  box.appendChild(mkBtn('取消', () => cancelJob(job.id)));
+  const stop = mkBtn(job.cancel_requested ? '正在取消' : '取消', () => cancelJob(job.id));
+  stop.disabled = !!job.cancel_requested;
+  box.append(stop);
+}
+
+async function jobAction(id, action, method) {
+  try {
+    const r = await fetch(`/api/jobs/${encodeURIComponent(id)}${action ? `/${action}` : ''}`, { method });
+    const d = await r.json();
+    if (!r.ok || !d.ok) {
+      toast(d.error || '操作失败，请重试', true);
+      return false;
+    }
+    return true;
+  } catch {
+    toast('本地服务暂时无法连接，操作未完成', true);
+    return false;
+  }
 }
 
 async function cancelJob(id) {
-  await fetch(`/api/jobs/${id}/cancel`, { method: 'POST' });
-  refreshJobs();
+  if (await jobAction(id, 'cancel', 'POST')) refreshJobs();
 }
 async function retryJob(id) {
-  const r = await fetch(`/api/jobs/${id}/retry`, { method: 'POST' });
-  const d = await r.json();
-  if (!d.ok) { toast(d.error || '重试失败', true); return; }
-  refreshJobs();
+  if (await jobAction(id, 'retry', 'POST')) refreshJobs();
 }
 async function deleteJob(id) {
-  // 删任务会连输出文件一起删，先问一句：半小时转出来的东西不该被误点带走
   const job = state.jobs.find(j => j.id === id);
   const ok = await confirmDialog(
     '删除任务',
-    `「${job ? job.filename : '这个任务'}」的转写结果和输出文件会被一起删掉，删了不能恢复。`,
+    `「${job ? job.filename : '这个任务'}」的本地录音副本、转录稿和工坊内的导出文件会一并删除，无法恢复。已下载到其他位置的文件不会受影响。`,
     '删除'
   );
-  if (!ok) return;
-
-  const el = state.cards.get(id);
-  if (el) { el.style.opacity = '0'; el.style.transform = 'translateX(-8px)'; }
-  await fetch(`/api/jobs/${id}`, { method: 'DELETE' });
-  setTimeout(refreshJobs, 160);
+  if (ok && await jobAction(id, '', 'DELETE')) {
+    toast('任务已删除');
+    refreshJobs();
+  }
 }
 
 /* 轻量确认框：和「手动复制」用同一套弹层骨架，不额外引入组件库 */
 function confirmDialog(title, text, okLabel) {
   return new Promise(resolve => {
-    const wrap = document.createElement('div');
-    wrap.className = 'modal open';
+    const wrap = document.createElement('dialog');
+    const opener = document.activeElement;
+    wrap.className = 'modal open confirm-dialog';
+    wrap.setAttribute('aria-label', title);
     wrap.innerHTML = `
       <div class="modal-card slim">
         <div class="modal-head"><h2>${esc(title)}</h2></div>
@@ -540,101 +654,281 @@ function confirmDialog(title, text, okLabel) {
       </div>`;
     document.body.appendChild(wrap);
 
-    const done = v => { wrap.remove(); resolve(v); };
+    const done = v => {
+      wrap.close();
+      wrap.remove();
+      if (opener?.isConnected) opener.focus();
+      resolve(v);
+    };
     wrap.querySelector('[data-act="yes"]').onclick = () => done(true);
     wrap.querySelector('[data-act="no"]').onclick = () => done(false);
     wrap.onclick = e => { if (e.target === wrap) done(false); };
-    document.addEventListener('keydown', function onKey(e) {
-      if (e.key === 'Escape') { done(false); document.removeEventListener('keydown', onKey); }
-    });
-    wrap.querySelector('[data-act="yes"]').focus();
+    wrap.oncancel = e => { e.preventDefault(); done(false); };
+    wrap.showModal();
+    wrap.querySelector('[data-act="no"]').focus();
   });
 }
 
 /* ---------------- 预览 ---------------- */
 
+function selectPreviewTab(tab) {
+  state.previewTab = tab;
+  $$('#modalTabs button').forEach(b => {
+    const selected = b.dataset.tab === tab;
+    b.classList.toggle('active', selected);
+    b.setAttribute('aria-pressed', String(selected));
+  });
+}
+
+function clearPreview() {
+  state.previewRequest?.abort();
+  state.previewRequest = null;
+  state.previewContent = '';
+  state.previewData = null;
+  state.playerAvailable = false;
+  state.playerError = '';
+  state.currentCue = null;
+  $('#btnCopyMd').disabled = true;
+  $('#previewControls').classList.add('hidden');
+  $('#previewSearch').value = '';
+  $('#previewContext').textContent = '';
+  const player = $('#previewAudio');
+  if (player.hasAttribute('src')) {
+    rememberPosition();
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+  }
+  player.dataset.jobId = '';
+}
+
 async function openPreview(job) {
-  state.previewTab = 'rendered';
+  clearPreview();
+  const controller = new AbortController();
+  state.previewRequest = controller;
+  selectPreviewTab('rendered');
   $('#modalTitle').textContent = job.filename.replace(/\.[^.]+$/, '');
-  $('#modalMeta').textContent =
-    `${job.duration_text} · ${job.segments_total} 段 · ${job.engine || ''}`;
-  $$('#modalTabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === 'rendered'));
+  $('#modalMeta').textContent = [job.duration > 0 ? job.duration_text : '', job.engine || '']
+    .filter(Boolean).join(' · ');
   $('#modalBody').innerHTML = '<p class="empty-tip sm">加载中…</p>';
-  $('#modal').classList.add('open');
-  $('#scrim').classList.add('show');
-
-  const r = await fetch(`/api/jobs/${job.id}/preview`);
-  const d = await r.json();
-  if (!d.ok) {
-    $('#modalBody').innerHTML = `<p class="empty-tip sm" style="color:var(--err)">${esc(d.error || '无法读取结果')}</p>`;
-    return;
+  $$('#modalTabs button').forEach(b => { b.disabled = true; });
+  showLayer($('#modal'), $('#btnCloseModal'));
+  try {
+    const r = await fetch('/api/jobs/' + encodeURIComponent(job.id) + '/preview', { signal: controller.signal });
+    const d = await r.json();
+    if (controller.signal.aborted) return;
+    if (!r.ok || !d.ok) throw new Error(d.error || '无法读取结果');
+    state.previewData = d;
+    state.previewContent = d.content || (d.paragraphs || []).join('\n\n');
+    state.playerAvailable = d.playable;
+    $('#btnCopyMd').disabled = !state.previewContent;
+    $('#previewControls').classList.remove('hidden');
+    $('#previewPlayer').classList.toggle('hidden', !d.playable);
+    $('#modalTabs [data-tab="rendered"]').disabled = false;
+    $('#modalTabs [data-tab="timeline"]').disabled = !d.segments?.length;
+    $('#modalTabs [data-tab="raw"]').disabled = !state.previewContent;
+    if (d.playable) {
+      const player = $('#previewAudio');
+      player.dataset.jobId = job.id;
+      player.src = '/api/jobs/' + encodeURIComponent(job.id) + '/audio';
+      player.playbackRate = Number($('#previewRate').value);
+    }
+    updatePreviewContext();
+    paintPreview();
+  } catch (e) {
+    if (!controller.signal.aborted) {
+      $('#modalBody').innerHTML = '<p class="empty-tip sm" style="color:var(--err)"></p>';
+      $('#modalBody p').textContent = e.message || '无法读取结果，请关闭后重试。';
+    }
   }
-  state.previewContent = d.content || '';
-  if (d.format === 'docx') {
-    $('#modalBody').innerHTML = '<p class="empty-tip sm">Word 文件不支持在线预览，请直接下载查看。</p>';
-    return;
-  }
-  paintPreview();
 }
 
-function paintPreview() {
+function updatePreviewContext(failure = '') {
+  const d = state.previewData;
+  if (!d) return;
+  const notes = [];
+  if (d.demo && state.previewTab !== 'rendered') notes.push('演示模式：文字不是对这段录音的真实识别。');
+  if (failure) notes.push(failure);
+  else if (!d.playable) notes.push('这条记录没有可在网页播放的原录音。');
+  if (d.estimated_time) notes.push('当前引擎的分句时间为估算值，可用于大致定位。');
+  else if (state.playerAvailable && d.segments?.length) notes.push('在时间轴点击时间戳，可回听对应录音。');
+  if (!d.segments?.length) notes.push('这条记录没有分句时间轴。');
+  $('#previewContext').textContent = notes.join(' ');
+}
+
+function highlightText(text, word) {
+  const fragment = document.createDocumentFragment();
+  const value = String(text || '');
+  if (!word) {
+    fragment.append(value);
+    return fragment;
+  }
+  const escaped = word.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\\x24&');
+  let cursor = 0;
+  for (const match of value.matchAll(new RegExp(escaped, 'giu'))) {
+    fragment.append(value.slice(cursor, match.index));
+    const mark = document.createElement('mark');
+    mark.textContent = match[0];
+    fragment.append(mark);
+    cursor = match.index + match[0].length;
+  }
+  fragment.append(value.slice(cursor));
+  return fragment;
+}
+
+function paintPreview(jump = false) {
+  const data = state.previewData;
+  if (!data) return;
   const body = $('#modalBody');
-  body.innerHTML = state.previewTab === 'raw'
-    ? `<pre>${esc(state.previewContent)}</pre>`
-    : `<div class="md">${renderMarkdown(state.previewContent)}</div>`;
+  const word = $('#previewSearch').value.trim();
+  body.replaceChildren();
+
+  if (state.previewTab === 'raw') {
+    const pre = document.createElement('pre');
+    pre.append(highlightText(state.previewContent, word));
+    body.append(pre);
+  } else if (state.previewTab === 'timeline' && data.segments?.length) {
+    const timeline = document.createElement('ol');
+    timeline.className = 'transcript-timeline';
+    data.segments.forEach((segment, index) => {
+      const row = document.createElement('li');
+      row.dataset.cue = index;
+      const stamp = document.createElement(state.playerAvailable ? 'button' : 'span');
+      stamp.className = 'cue-time';
+      stamp.textContent = segment.stamp;
+      if (state.playerAvailable) {
+        stamp.type = 'button';
+        stamp.setAttribute('aria-label', '从 ' + segment.stamp + ' 开始播放');
+        stamp.onclick = () => seekTo(segment.start);
+      }
+      const content = document.createElement('p');
+      if (segment.speaker) {
+        const speaker = document.createElement('small');
+        speaker.textContent = '说话人 ' + segment.speaker;
+        content.append(speaker);
+      }
+      content.append(highlightText(segment.text, word));
+      row.append(stamp, content);
+      timeline.append(row);
+    });
+    body.append(timeline);
+    state.currentCue = null;
+    paintCurrentCue();
+  } else {
+    const article = document.createElement('div');
+    article.className = 'md';
+    if (data.note) {
+      const quote = document.createElement('blockquote');
+      quote.textContent = data.note;
+      article.append(quote);
+    }
+    for (const text of data.paragraphs || []) {
+      const p = document.createElement('p');
+      p.append(highlightText(text, word));
+      article.append(p);
+    }
+    if (!data.paragraphs?.length) {
+      const p = document.createElement('p');
+      p.className = 'empty-tip';
+      p.textContent = state.previewContent ? '这条历史记录未找到可直接阅读的段落，请切换到原文。' : '未识别到有效语音内容。';
+      article.append(p);
+    }
+    body.append(article);
+  }
+  body.scrollTop = 0;
+  state.matchIndex = -1;
+  showMatch(jump ? 1 : 0);
 }
 
-function renderMarkdown(md) {
-  const lines = String(md).replace(/\r\n/g, '\n').split('\n');
-  const out = [];
-  let inFront = false, frontDone = false, inList = false, quote = [];
-
-  const flushQuote = () => {
-    if (quote.length) {
-      out.push(`<blockquote>${quote.map(esc).join('<br>')}</blockquote>`);
-      quote = [];
-    }
-  };
-  const flushList = () => {
-    if (inList) { out.push('</ul>'); inList = false; }
-  };
-
-  for (const raw of lines) {
-    if (!frontDone && raw.trim() === '---') {
-      if (!inFront) { inFront = true; continue; }
-      inFront = false; frontDone = true; continue;
-    }
-    if (inFront) continue;
-
-    const line = raw.trim();
-    if (!line) { flushQuote(); flushList(); continue; }
-
-    if (line.startsWith('## ')) { flushQuote(); flushList(); out.push(`<h2>${esc(line.slice(3))}</h2>`); continue; }
-    if (line.startsWith('# ')) { flushQuote(); flushList(); out.push(`<h1>${esc(line.slice(2))}</h1>`); continue; }
-    if (line.startsWith('> ') || line === '>') { flushList(); if (line.length > 1) quote.push(line.slice(2)); continue; }
-    if (line.startsWith('- ')) {
-      flushQuote();
-      if (!inList) { out.push('<ul>'); inList = true; }
-      let content = line.slice(2);
-      let stamp = '';
-      const m = content.match(/^`(\[[^\]]+\][^`]*)`\s*(.*)$/);
-      if (m) { stamp = `<code>${esc(m[1].trim())}</code>`; content = m[2]; }
-      out.push(`<li>${stamp}<span>${esc(content)}</span></li>`);
-      continue;
-    }
-    if (line === '---') { flushQuote(); flushList(); out.push('<hr>'); continue; }
-
-    flushQuote(); flushList();
-    out.push(`<p>${esc(line)}</p>`);
+function showMatch(step) {
+  const markers = $$('#modalBody mark');
+  const term = $('#previewSearch').value.trim();
+  const stamp = $('#searchCount');
+  $('#btnFindPrev').disabled = $('#btnFindNext').disabled = !markers.length;
+  if (!term || !markers.length) {
+    stamp.textContent = term ? '无匹配' : '';
+    return;
   }
-  flushQuote(); flushList();
-  return out.join('');
+  if (step) {
+    const previous = markers[state.matchIndex];
+    previous?.classList.remove('match-active');
+    if (state.matchIndex < 0) state.matchIndex = step < 0 ? markers.length - 1 : 0;
+    else state.matchIndex = (state.matchIndex + step + markers.length) % markers.length;
+    const node = markers[state.matchIndex];
+    node.classList.add('match-active');
+    const body = $('#modalBody');
+    const offset = node.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    body.scrollTop += offset - body.clientHeight / 3;
+  }
+  stamp.textContent = state.matchIndex < 0 ? '共 ' + markers.length + ' 处'
+    : (state.matchIndex + 1) + ' / ' + markers.length;
+}
+
+let seekId = 0;
+function seekTo(seconds) {
+  const player = $('#previewAudio');
+  if (!state.playerAvailable || !Number.isFinite(seconds)) return;
+  const requestId = ++seekId;
+  const src = player.currentSrc || player.src;
+  const play = () => {
+    if (requestId !== seekId || player.src !== src || !state.playerAvailable) return;
+    player.currentTime = Math.max(0, Math.min(seconds, Number.isFinite(player.duration) ? player.duration : seconds));
+    player.play().catch(() => toast('已定位到片段，请点播放器的播放键。'));
+    paintCurrentCue();
+  };
+  if (player.readyState >= 1) play();
+  else player.addEventListener('loadedmetadata', play, { once: true });
+}
+
+function paintCurrentCue() {
+  if (state.previewTab !== 'timeline' || !state.playerAvailable || !state.previewData?.segments.length) return;
+  const list = state.previewData.segments;
+  const position = $('#previewAudio').currentTime;
+  let lo = 0, hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (list[mid].start <= position) lo = mid + 1;
+    else hi = mid;
+  }
+  const active = lo - 1;
+  if (state.currentCue !== active) {
+    $('#modalBody .cue-current')?.classList.remove('cue-current');
+    $('#modalBody [data-cue="' + active + '"]')?.classList.add('cue-current');
+    state.currentCue = active;
+  }
+}
+
+function rememberPosition() {
+  const player = $('#previewAudio');
+  if (!player.dataset.jobId || player.readyState < 1) return;
+  // A single entry keeps the latest listening session without accumulating history.
+  try {
+    localStorage.setItem('transcriber.lastPlay', JSON.stringify({
+      id: player.dataset.jobId, seconds: player.currentTime, rate: player.playbackRate,
+    }));
+  } catch { /* the player still works if storage is unavailable */ }
+}
+
+function restorePosition() {
+  const player = $('#previewAudio');
+  try {
+    const saved = JSON.parse(localStorage.getItem('transcriber.lastPlay') || 'null');
+    if (saved && saved.id === player.dataset.jobId && saved.seconds >= 0 && saved.seconds < player.duration) {
+      player.currentTime = saved.seconds;
+      if ([0.75, 1, 1.25, 1.5, 2].includes(saved.rate)) {
+        player.playbackRate = saved.rate;
+        $('#previewRate').value = String(saved.rate);
+      }
+    }
+  } catch { /* ignore faulty local state */ }
 }
 
 /* 浏览器不给剪贴板权限时退化成手动复制 */
 function copyFallback(text) {
-  const wrap = document.createElement('div');
-  wrap.className = 'modal open';
+  const wrap = document.createElement('dialog');
+  const opener = document.activeElement;
+  wrap.className = 'modal open confirm-dialog';
+  wrap.setAttribute('aria-label', '手动复制转录稿');
   wrap.innerHTML = `
     <div class="modal-card slim">
       <div class="modal-head"><h2>手动复制</h2></div>
@@ -648,29 +942,62 @@ function copyFallback(text) {
 
   const ta = wrap.querySelector('textarea');
   ta.value = text;
+  wrap.showModal();
   ta.focus();
   ta.select();
 
-  const close = () => wrap.remove();
+  const close = () => {
+    wrap.close();
+    wrap.remove();
+    if (opener?.isConnected) opener.focus();
+  };
   wrap.querySelector('[data-act="close"]').onclick = close;
+  wrap.oncancel = e => { e.preventDefault(); close(); };
   wrap.onclick = e => { if (e.target === wrap) close(); };
 }
 
 /* ---------------- 抽屉 ---------------- */
 
-function openDrawer() {
-  $('#drawer').classList.add('open');
+function showLayer(layer, focusTarget) {
+  if (state.activeLayer) return;
+  state.opener = document.activeElement;
+  state.activeLayer = layer;
+  $('.app').inert = true;
+  layer.inert = false;
+  layer.classList.add('open');
+  layer.setAttribute('aria-hidden', 'false');
   $('#scrim').classList.add('show');
-  $('#drawer').setAttribute('aria-hidden', 'false');
+  document.body.classList.add('layer-open');
+  focusTarget.focus();
 }
-function closeDrawer() {
-  $('#drawer').classList.remove('open');
-  if (!$('#modal').classList.contains('open')) $('#scrim').classList.remove('show');
-  $('#drawer').setAttribute('aria-hidden', 'true');
+
+function hideLayer(layer) {
+  if (state.activeLayer !== layer) return false;
+  state.activeLayer = null;
+  layer.classList.remove('open');
+  $('#scrim').classList.remove('show');
+  document.body.classList.remove('layer-open');
+  $('.app').inert = false;
+  const target = state.opener?.isConnected && !state.opener.disabled ? state.opener : $('#btnPickFile');
+  target.focus();
+  layer.inert = true;
+  layer.setAttribute('aria-hidden', 'true');
+  return true;
 }
+
+function openDrawer() {
+  if (state.config) {
+    state.provider = state.config.provider;
+    applyConfigToForm(state.config);
+  }
+  showLayer($('#drawer'), $('#btnCloseDrawer'));
+}
+function closeDrawer() { hideLayer($('#drawer')); }
 function closeModal() {
-  $('#modal').classList.remove('open');
-  if (!$('#drawer').classList.contains('open')) $('#scrim').classList.remove('show');
+  if (hideLayer($('#modal'))) {
+    ++seekId;
+    clearPreview();
+  }
 }
 
 /* ---------------- 事件 ---------------- */
@@ -679,7 +1006,7 @@ function bind() {
   const dz = $('#dropzone');
   const input = $('#fileInput');
 
-  dz.addEventListener('click', () => input.click());
+  $('#btnPickFile').onclick = () => input.click();
   input.addEventListener('change', () => { uploadFiles(input.files); input.value = ''; });
 
   ['dragenter', 'dragover'].forEach(evt => dz.addEventListener(evt, e => {
@@ -699,7 +1026,43 @@ function bind() {
   $('#btnSetup').onclick = openDrawer;
   $('#btnCloseDrawer').onclick = closeDrawer;
   $('#scrim').onclick = () => { closeDrawer(); closeModal(); };
+  $('#modal').addEventListener('click', e => { if (e.target === $('#modal')) closeModal(); });
   $('#btnCloseModal').onclick = closeModal;
+  for (const id of ['previewSearch','taskSearch']) {
+    $('#' + id).addEventListener('input', id === 'previewSearch' ? () => paintPreview(true) : renderJobs);
+  }
+  $('#taskFilter').addEventListener('change', renderJobs);
+  $('#btnResetFilters').onclick = () => {
+    $('#taskSearch').value = '';
+    $('#taskFilter').value = 'all';
+    renderJobs();
+    $('#taskSearch').focus();
+  };
+  $('#btnFindPrev').onclick = () => showMatch(-1);
+  $('#btnFindNext').onclick = () => showMatch(1);
+  $('#previewSearch').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); showMatch(e.shiftKey ? -1 : 1); }
+  });
+  $('#previewRate').onchange = e => {
+    $('#previewAudio').playbackRate = Number(e.target.value);
+    rememberPosition();
+  };
+  const player = $('#previewAudio');
+  player.addEventListener('timeupdate', paintCurrentCue);
+  player.addEventListener('pause', rememberPosition);
+  player.addEventListener('loadedmetadata', () => {
+    player.playbackRate = Number($('#previewRate').value);
+    restorePosition();
+  });
+  player.addEventListener('error', () => {
+    if (!player.hasAttribute('src') || !state.previewData) return;
+    state.playerAvailable = false;
+    $('#previewPlayer').classList.add('hidden');
+    state.playerError = '浏览器无法播放这段录音。仍可查找文字并参考时间戳。';
+    updatePreviewContext(state.playerError);
+    if (state.previewTab === 'timeline') paintPreview();
+  });
+  window.addEventListener('pagehide', rememberPosition);
   $('#btnSave').onclick = saveConfig;
   $('#btnCopyMd').onclick = async () => {
     if (!state.previewContent) { toast('还没有可复制的内容'); return; }
@@ -720,9 +1083,9 @@ function bind() {
   $('#segmentMinutes').addEventListener('input', applyEnginePanels);
 
   $$('#modalTabs button').forEach(b => b.onclick = () => {
-    state.previewTab = b.dataset.tab;
-    $$('#modalTabs button').forEach(x => x.classList.toggle('active', x === b));
-    paintPreview();
+    selectPreviewTab(b.dataset.tab);
+    updatePreviewContext(state.playerError || '');
+    paintPreview(!!$('#previewSearch').value.trim());
   });
 
   $('#btnDownloadAll').onclick = () => {
@@ -736,24 +1099,40 @@ function bind() {
     if (!targets.length) { toast('没有可清除的任务'); return; }
     const ok = await confirmDialog(
       '清除已结束的任务',
-      `会删除 ${targets.length} 个任务以及它们的输出文件，删了不能恢复。还没下载的先下下来。`,
+      `会删除 ${targets.length} 个已结束任务、录音副本和工坊内的输出文件，不能恢复。已下载到其他位置的文件不会受影响。`,
       '清除'
     );
     if (!ok) return;
-    for (const j of targets) await fetch(`/api/jobs/${j.id}`, { method: 'DELETE' });
-    refreshJobs();
-    toast(`已清除 ${targets.length} 个任务`);
+    let deleted = 0;
+    $('#btnClearDone').disabled = true;
+    for (const j of targets) {
+      if (await jobAction(j.id, '', 'DELETE')) deleted++;
+    }
+    await refreshJobs();
+    toast(deleted === targets.length ? `已清除 ${deleted} 个任务`
+      : `已清除 ${deleted} 个，另有 ${targets.length - deleted} 个未清除`, deleted !== targets.length);
   };
 
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { closeDrawer(); closeModal(); }
+    const layer = state.activeLayer;
+    if (!layer || $('dialog[open]')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeDrawer();
+      closeModal();
+    } else if (e.key === 'Tab') {
+      const focusable = $$('button:not(:disabled), input:not(:disabled), select:not(:disabled), audio[controls], [tabindex="0"]', layer)
+        .filter(el => el.getClientRects().length);
+      if (!focusable.length) return;
+      const end = e.shiftKey ? focusable[0] : focusable.at(-1);
+      if (document.activeElement === end || !layer.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? focusable.at(-1) : focusable[0]).focus();
+      }
+    }
   });
 
-  // 滚起来才给顶栏加分隔线，静止时保持干净
-  const topbar = $('.topbar');
-  const onScroll = () => topbar.classList.toggle('stuck', window.scrollY > 4);
-  window.addEventListener('scroll', onScroll, { passive: true });
-  onScroll();
+  // The masthead rule is always visible; it doubles as the archive grid's start line.
 }
 
 /* ---------------- 启动 ---------------- */
@@ -761,8 +1140,12 @@ function bind() {
 async function init() {
   bind();
   await loadHealth();
-  await loadCatalog();
-  await loadConfig();
+  try {
+    await loadCatalog();
+    await loadConfig();
+  } catch {
+    toast('无法读取设置，请确认本地服务后刷新。', true);
+  }
   await refreshJobs();
 
   state.polling = setInterval(() => {

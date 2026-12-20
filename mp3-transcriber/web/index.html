@@ -5,12 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>语音转录工坊</title>
 <link rel="stylesheet" href="/static/theme.css">
+<link rel="stylesheet" href="/static/editorial.css">
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/theme.js"></script>
+<script src="/static/security.js"></script>
 </head>
 <body>
 
 <div class="app">
+  <a class="skip-link" href="#transcriptionMain">跳到转录工作区</a>
   <header class="topbar">
     <div class="brand">
       <div class="logo">
@@ -19,8 +22,8 @@
         </svg>
       </div>
       <div class="brand-text">
+        <p class="brand-edition">不听课 <span>/</span> 录音工具</p>
         <h1>语音转录工坊</h1>
-        <p>录音文件识别 · 一键导出 Markdown / Word</p>
       </div>
     </div>
     <div class="topbar-actions">
@@ -37,23 +40,37 @@
     </div>
   </header>
 
-  <main class="main">
-    <section class="dropzone" id="dropzone">
+  <main class="main" id="transcriptionMain" tabindex="-1">
+    <section class="dropzone" id="dropzone" aria-labelledby="uploadTitle">
       <input type="file" id="fileInput" multiple
-             accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,.amr,.wma,.opus,.webm,.mp4,.mov,.mkv,.avi">
+             accept=".mp3,.wav,.m4a,.aac,.ogg,.oga,.flac,.amr,.wma,.opus,.silk,.webm,.mp4,.mov,.mkv,.avi,.flv">
+      <div class="section-caption">
+        <span class="issue-marker" aria-hidden="true">01 /</span>
+        <span>录音源</span>
+        <svg class="signal-rule" viewBox="0 0 68 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path d="M1 10h8l4-4v8l5-11v14l5-15v16l5-10v4l5-7v10l5-9v8l5-12v16l5-13v10l5-5h14"/>
+        </svg>
+      </div>
       <div class="dz-inner">
-        <div class="dz-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 16V4m0 0L8 8m4-4 4 4"/>
-            <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
-          </svg>
+        <div class="dz-copy">
+          <h2 id="uploadTitle">导入课堂录音</h2>
+          <p class="lede">把长录音整理成可搜索、可定位的文字稿。</p>
+          <p class="dz-hint">当前引擎：<b id="dzEngine">—</b><span id="pipelineNotice"></span></p>
         </div>
-        <h2>把音频拖到这里</h2>
-        <p>或点击选择文件 · 支持 mp3 / wav / m4a / mp4 等，可一次选多个</p>
-        <span class="dz-hint">当前引擎：<b id="dzEngine">—</b></span>
+        <div class="intake-actions">
+          <button type="button" class="btn btn-solid" id="btnPickFile">
+            <span>选择文件</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14m-6-6 6 6-6 6"/>
+            </svg>
+          </button>
+          <p>可一次选择多个文件，也可把文件拖到这里。</p>
+          <p class="input-formats">MP3 / WAV / M4A / MP4 等</p>
+        </div>
       </div>
       <div class="dz-progress" id="dzProgress"><span></span></div>
     </section>
+    <div id="uploadFeedback" class="upload-feedback hidden" role="status"></div>
 
     <div class="notice hidden" id="setupNote">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.5M12 16h.01"/></svg>
@@ -61,33 +78,53 @@
       <button class="notice-act" id="btnSetup">去设置</button>
     </div>
 
-    <div class="toolbar">
-      <h3>任务列表 <span class="count" id="taskCount">0</span></h3>
-      <div class="toolbar-right">
-        <button class="btn btn-text" id="btnDownloadAll">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-          打包下载全部
-        </button>
-        <button class="btn btn-text" id="btnClearDone">清除已完成</button>
+    <section class="workspace" aria-labelledby="jobsTitle">
+      <div class="toolbar">
+        <div>
+          <p class="section-caption"><span class="issue-marker" aria-hidden="true">02 /</span> 文字稿</p>
+          <h2 id="jobsTitle">转录记录 <span class="count" id="taskCount" aria-label="任务数">0</span></h2>
+        </div>
+        <div class="toolbar-right">
+          <button class="btn btn-text" id="btnDownloadAll">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v10m0 0 4-4m-4 4-4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            打包下载全部
+          </button>
+          <button class="btn btn-text" id="btnClearDone">清理任务…</button>
+        </div>
       </div>
-    </div>
 
-    <div class="jobs" id="jobs"></div>
+      <div class="task-filters">
+        <div class="task-search">
+          <label for="taskSearch" class="sr-only">搜索任务名称</label>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
+          <input type="search" id="taskSearch" placeholder="搜索录音文件名" maxlength="150">
+        </div>
+        <label for="taskFilter" class="sr-only">按状态筛选</label>
+        <select id="taskFilter">
+          <option value="all">全部状态</option>
+          <option value="done">已完成</option>
+          <option value="working">处理中</option>
+          <option value="exception">失败或取消</option>
+        </select>
+      </div>
+      <p class="jobs-connection hidden" id="jobStatus" role="status"></p>
+      <div class="index-rule" aria-hidden="true"><span>录音文件</span><span>进度与操作</span></div>
+      <div class="jobs" id="jobs"></div>
 
-    <div class="empty" id="emptyState">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="3" y="4" width="18" height="16" rx="3"/>
-        <path d="M8 10h8M8 14h5"/>
-      </svg>
-      <p>还没有任务，先上传一个音频试试</p>
-    </div>
+      <div class="empty" id="emptyState">
+        <span class="empty-marker" aria-hidden="true">/</span>
+        <p id="emptyMessage">还没有录音，导入后可以在这里查找和复听。</p>
+        <button class="btn btn-line btn-sm hidden" id="btnResetFilters" type="button">清除筛选</button>
+      </div>
+    </section>
   </main>
 </div>
 
 <!-- 设置抽屉 -->
-<aside class="drawer" id="drawer" aria-hidden="true">
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" aria-hidden="true" inert>
   <div class="drawer-head">
-    <h2>设置</h2>
+    <div><p class="section-caption"><span class="issue-marker" aria-hidden="true">03 /</span> 输入与输出</p>
+    <h2 id="settingsTitle">识别设置</h2></div>
     <button class="icon-btn" id="btnCloseDrawer" aria-label="关闭">✕</button>
   </div>
 
@@ -106,17 +143,17 @@
       </div>
 
       <div class="field" id="fieldApiKey">
-        <label>API Key</label>
+        <label for="volcApiKey">API Key</label>
         <input type="password" id="volcApiKey" placeholder="粘贴控制台的 API Key" autocomplete="off">
       </div>
 
       <div id="fieldLegacy" class="hidden">
         <div class="field">
-          <label>APP ID</label>
+          <label for="volcAppId">APP ID</label>
           <input type="text" id="volcAppId" placeholder="例如 1234567890" autocomplete="off">
         </div>
         <div class="field">
-          <label>Access Token</label>
+          <label for="volcAccessKey">Access Token</label>
           <input type="password" id="volcAccessKey" placeholder="旧版控制台的 Access Token" autocomplete="off">
         </div>
       </div>
@@ -131,7 +168,7 @@
       </div>
 
       <div class="field">
-        <label>模型版本</label>
+        <label for="modelVersion">模型版本</label>
         <select id="modelVersion">
           <option value="20">豆包录音文件识别模型 2.0（推荐）</option>
           <option value="10">豆包录音文件识别模型 1.0（兼容旧账号）</option>
@@ -143,15 +180,15 @@
     <div class="group engine-config hidden" data-engine="openai">
       <label class="group-title">OpenAI 兼容配置</label>
       <div class="field">
-        <label>API Key</label>
+        <label for="oaiApiKey">API Key</label>
         <input type="password" id="oaiApiKey" placeholder="sk-..." autocomplete="off">
       </div>
       <div class="field">
-        <label>Base URL<em>硅基流动 / Groq / 自建网关都改这里</em></label>
+        <label for="oaiBaseUrl">Base URL<em>硅基流动 / Groq / 自建网关都改这里</em></label>
         <input type="text" id="oaiBaseUrl" placeholder="https://api.openai.com/v1">
       </div>
       <div class="field">
-        <label>模型</label>
+        <label for="oaiModel">模型</label>
         <input type="text" id="oaiModel" list="oaiModelList" placeholder="whisper-1">
         <datalist id="oaiModelList">
           <option value="whisper-1">带时间戳，最稳</option>
@@ -162,7 +199,7 @@
         </datalist>
       </div>
       <div class="field">
-        <label>提示词<em>可选。填专有名词可显著提高准确率</em></label>
+        <label for="oaiPrompt">提示词<em>可选。填专有名词可显著提高准确率</em></label>
         <input type="text" id="oaiPrompt" placeholder="例如：Transformer、注意力机制、消融实验">
       </div>
       <p class="tip">whisper-1 返回分句时间戳；gpt-4o-transcribe 系列只返回纯文本，时间轴会按字数估算。</p>
@@ -172,15 +209,15 @@
     <div class="group engine-config hidden" data-engine="dashscope">
       <label class="group-title">阿里云百炼配置</label>
       <div class="field">
-        <label>API Key</label>
+        <label for="dsApiKey">API Key</label>
         <input type="password" id="dsApiKey" placeholder="sk-..." autocomplete="off">
       </div>
       <div class="field">
-        <label>Base URL<em>新版控制台需换成带 WorkspaceId 的地址</em></label>
+        <label for="dsBaseUrl">Base URL<em>新版控制台需换成带 WorkspaceId 的地址</em></label>
         <input type="text" id="dsBaseUrl" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1">
       </div>
       <div class="field">
-        <label>模型</label>
+        <label for="dsModel">模型</label>
         <input type="text" id="dsModel" placeholder="qwen3-asr-flash">
       </div>
       <p class="tip">qwen3-asr-flash 返回纯文本，时间轴按字数估算；单段上限约 10MB，分段会自动缩短。</p>
@@ -190,7 +227,7 @@
     <div class="group engine-config hidden" data-engine="local">
       <label class="group-title">本地模型配置</label>
       <div class="field">
-        <label>模型规模<em>越大越准，也越慢越占空间</em></label>
+        <label for="localModel">模型规模<em>越大越准，也越慢越占空间</em></label>
         <select id="localModel">
           <option value="tiny">tiny · 最快，准确率一般（75MB）</option>
           <option value="base">base · 轻量（145MB）</option>
@@ -200,7 +237,7 @@
         </select>
       </div>
       <div class="field">
-        <label>运行设备</label>
+        <label for="localDevice">运行设备</label>
         <select id="localDevice">
           <option value="cpu">CPU</option>
           <option value="cuda">GPU（NVIDIA 显卡）</option>
@@ -225,14 +262,14 @@
       </div>
       <button class="btn btn-ghost btn-sm" id="btnSvDownload">下载模型（约 230MB）</button>
       <div class="field" style="margin-top:14px">
-        <label>线程数<em>0 = 自动按 CPU 核数</em></label>
+        <label for="svThreads">线程数<em>0 = 自动按 CPU 核数</em></label>
         <input type="number" id="svThreads" min="0" max="32" value="0">
       </div>
       <label class="switch-row">
         <span>数字与标点规整<em>把「一九七零年」转成「1970 年」</em></span>
         <input type="checkbox" id="svItn" checked><i class="switch"></i>
       </label>
-      <p class="tip">完全离线、不花钱。中文准确率优于同体量 Whisper，纯 CPU 约 20 倍实时，一小时课约三分钟。</p>
+      <p class="tip">模型下载后可离线识别。实际速度与录音时长、电脑配置和线程数有关。</p>
     </div>
 
     <!-- 火山识别选项 -->
@@ -260,7 +297,7 @@
     <div class="group">
       <label class="group-title">通用</label>
       <div class="field">
-        <label>识别语种</label>
+        <label for="language">识别语种</label>
         <select id="language">
           <option value="">自动识别（中英 + 多方言）</option>
           <option value="zh-CN">中文普通话</option>
@@ -293,7 +330,7 @@
         <input type="checkbox" id="includeTimeline" checked><i class="switch"></i>
       </label>
       <div class="field">
-        <label>分段长度<em>超出当前引擎上限时会自动缩短</em></label>
+        <label for="segmentMinutes">分段长度<em>超出当前引擎上限时会自动缩短</em></label>
         <div class="range-row">
           <input type="range" id="segmentMinutes" min="1" max="60" step="1" value="20">
           <output id="segmentValue">20 分钟</output>
@@ -316,28 +353,51 @@
 </aside>
 
 <!-- 预览弹层 -->
-<div class="modal" id="modal" aria-hidden="true">
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-hidden="true" inert>
   <div class="modal-card">
     <div class="modal-head">
       <div>
+        <p class="section-caption"><span class="issue-marker" aria-hidden="true">02 /</span> 文字稿</p>
         <h2 id="modalTitle">转录结果</h2>
         <p id="modalMeta"></p>
       </div>
       <div class="modal-actions">
         <span class="seg-mini" id="modalTabs">
-          <button data-tab="rendered" class="active">阅读</button>
-          <button data-tab="raw">原文</button>
+          <button data-tab="rendered" class="active" aria-pressed="true">阅读</button>
+          <button data-tab="timeline" aria-pressed="false">时间轴</button>
+          <button data-tab="raw" aria-pressed="false">原文</button>
         </span>
-        <button class="btn btn-line btn-sm" id="btnCopyMd" title="复制全文，可直接粘进笔记软件">复制</button>
+        <button class="btn btn-line btn-sm" id="btnCopyMd" title="复制全文，可直接粘进笔记软件" disabled>复制全文</button>
         <button class="icon-btn" id="btnCloseModal" aria-label="关闭">✕</button>
       </div>
     </div>
-    <div class="modal-body" id="modalBody"></div>
+    <div class="preview-controls hidden" id="previewControls">
+      <div id="previewPlayer">
+        <audio id="previewAudio" controls preload="metadata" aria-label="原始录音"></audio>
+        <label for="previewRate">速度</label>
+        <select id="previewRate" aria-label="播放速度">
+          <option value="0.75">0.75×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.25">1.25×</option>
+          <option value="1.5">1.5×</option>
+          <option value="2">2×</option>
+        </select>
+      </div>
+      <p class="preview-context" id="previewContext"></p>
+      <div class="reader-find">
+        <label class="sr-only" for="previewSearch">搜索转录稿</label>
+        <input type="search" id="previewSearch" placeholder="在当前视图查找词句" maxlength="150">
+        <span id="searchCount" role="status"></span>
+        <button class="btn btn-line btn-sm" type="button" id="btnFindPrev" aria-label="上一处匹配">↑</button>
+        <button class="btn btn-line btn-sm" type="button" id="btnFindNext" aria-label="下一处匹配">↓</button>
+      </div>
+    </div>
+    <div class="modal-body" id="modalBody" tabindex="0"></div>
   </div>
 </div>
 
 <div class="scrim" id="scrim"></div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 
 <script src="/static/app.js"></script>
 </body>
