@@ -44,7 +44,8 @@ def write_docx(markdown: str, destination: Path, assets_root: Path) -> None:
             except ValueError:
                 safe = False
             if safe:
-                content[-1][0] = str(path)
+                # Pandoc also writes this string into the image's DOCX description.
+                content[-1][0] = path.relative_to(root).as_posix()
             else:
                 return {"t": "Str", "c": "[配图未缓存或路径无效，请在应用中查看来源]"}
         if kind == "Link" and urlsplit(content[-1][0]).scheme not in ("", "https", "http"):
@@ -53,5 +54,5 @@ def write_docx(markdown: str, destination: Path, assets_root: Path) -> None:
 
     clean = walk(tree)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    convert(json.dumps(clean), ["--from=json", "--to=docx", "--output=" + str(destination),
+    convert(json.dumps(clean), ["--from=json", "--to=docx", "--output=" + str(destination.resolve()),
                                "--resource-path=" + str(root)])

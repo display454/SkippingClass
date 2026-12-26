@@ -211,6 +211,20 @@ class UpdateTests(unittest.TestCase):
         with zipfile.ZipFile(target) as archive:
             self.assertFalse(any(name.startswith("word/media/") for name in archive.namelist()))
 
+    def test_word_embeds_local_image_without_exporting_private_directory(self):
+        from shared.document import write_docx
+        import base64
+        root = self.config.DATA_DIR / "private-directory-example"
+        (root / "assets").mkdir(parents=True)
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        (root / "assets" / "slide.png").write_bytes(base64.b64decode(png))
+        target = root / "test.docx"
+        write_docx("![课件](assets/slide.png)", target, root)
+        with zipfile.ZipFile(target) as archive:
+            self.assertTrue(any(name.startswith("word/media/") for name in archive.namelist()))
+            for name in archive.namelist():
+                self.assertNotIn(root.name.encode(), archive.read(name))
+
     def test_memory_is_scoped_ordered_and_updates_with_source(self):
         from core.memory import retrieve
         course = {"id": "course", "memory_enabled": True}
