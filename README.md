@@ -1,6 +1,6 @@
 # 不听课 · SkippingClass
 
-**v1.2.0** 支持只用讲义、只用录音，或两者结合。复习时可以直接自测、只练错点、回到讲义或原声核对，也能用历年真题查看同课程考点。手写卡片、复习已有指导和真题文字匹配无需模型密钥。
+**v1.2.1** 支持只用讲义、只用录音，或两者结合。复习时可以直接自测、只练错点、回到讲义或原声核对，也能用历年真题查看同课程考点。手写卡片、复习已有指导和真题文字匹配无需模型密钥。
 
 [使用与升级](docs/UPGRADE_v1.2.0.md) · [课程串讲、图解与真题](docs/COURSE_LEARNING.md) · [需求与产品调研](docs/REVIEW_RESEARCH.md) · [前端设计规范](docs/EDITORIAL_DESIGN.md) · [v1.1 说明](docs/UPGRADE_v1.1.0.md)
 
@@ -36,9 +36,12 @@ Windows 在根目录双击 `start-buketang.bat`，无需下载另一个版本。
 
 | 下载 | 内容 |
 |---|---|
-| `tingke-suite-v1.2.0.zip` | 两个应用 + 共用层，一份 `.venv` 跑两个 |
-| `buketang-v1.2.0.zip` | 只要「不听课」（含 `shared/`，独立可跑） |
-| `mp3-transcriber-v1.2.0.zip` | 只要「语音转录工坊」（含 `shared/`，独立可跑） |
+| [带操作系统示例的合集](https://github.com/display454/SkippingClass/releases/download/v1.2.1/tingke-suite-with-os-example-v1.2.1.zip) | 两个应用、17 节示例课、课件 PDF、课堂讲解整理、指导和独立冲刺资料 |
+| [标准合集](https://github.com/display454/SkippingClass/releases/download/v1.2.1/tingke-suite-v1.2.1.zip) | 两个应用 + 共用层，一份 `.venv` 跑两个 |
+| `buketang-v1.2.1.zip` | 只要「不听课」（含 `shared/`，独立可跑） |
+| `mp3-transcriber-v1.2.1.zip` | 只要「语音转录工坊」（含 `shared/`，独立可跑） |
+
+**示例版**请解压到新目录，启动「不听课」。首次启动仅在默认数据目录不存在时载入课程。已设置 `BUKETANG_DATA_DIR` 时沿用指定目录，跳过示例。预览、下载和自测无需模型密钥。也可直接打开包内的 `期末复习资料/两个上午冲刺/00 从这里开始.html`。讲解按课堂时间整理为知识点和重点提示，不含原始逐字稿、原声、个人配置或学习进度。材料供学习参考，AI 整理可能有误，请核对原页。其余三个包和 Git 源码均不含课程数据。
 
 **Windows**：解压后双击 `start-buketang.bat` 或 `start-transcriber.bat`
 
@@ -222,7 +225,7 @@ python tests/shots.py http://127.0.0.1:8759/ assets/screenshots
 
 ## 六、版本
 
-当前源码 **v1.2.0**。更新记录见 [CHANGELOG.md](CHANGELOG.md)，两个应用的页脚和 `/api/health` 都读取 `shared/version.py` 中的版本号。
+当前源码 **v1.2.1**。更新记录见 [CHANGELOG.md](CHANGELOG.md)，两个应用的页脚和 `/api/health` 都读取 `shared/version.py` 中的版本号。
 
 ---
 

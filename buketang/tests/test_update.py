@@ -99,8 +99,36 @@ class UpdateTests(unittest.TestCase):
             def chat_json(self, *args, **kwargs):
                 return {"items": []}
         from core.llm import LLMError
-        with self.assertRaises(LLMError):
+        with self.assertRaisesRegex(LLMError, "拆分后应返回 1 条、实际：0"):
             clean(raw, Incomplete())
+
+    def test_clean_splits_incomplete_batch_and_reuses_recovered_checkpoint(self):
+        import ast
+        from core.preprocess import clean
+        from shared.transcript import normalize
+
+        raw = normalize([{"text": f"课程内容 {i}"} for i in range(4)])
+
+        class IncompleteBatch:
+            calls = []
+
+            def chat_json(self, messages, **kwargs):
+                targets = messages[1]["content"].split("\n目标ID：", 1)[1].splitlines()[0]
+                ids = ast.literal_eval(targets)
+                self.calls.append(len(ids))
+                return {"items": [{"id": sid, "category": "lecture"} for sid in (ids[:-1] if len(ids) > 2 else ids)]}
+
+        client = IncompleteBatch()
+        cache = self.config.DATA_DIR / "clean-checkpoints"
+        result = clean(raw, client, checkpoint_dir=cache)
+        self.assertEqual(client.calls, [4, 2, 2])
+        self.assertEqual(set(result["annotations"]), {item["id"] for item in raw})
+        self.assertEqual(clean(raw, client, checkpoint_dir=cache)["annotations"], result["annotations"])
+        self.assertEqual(client.calls, [4, 2, 2])
+        for path in cache.glob("*.json"):
+            path.write_text('{"items":[]}', encoding="utf-8")
+        self.assertEqual(clean(raw, client, checkpoint_dir=cache)["annotations"], result["annotations"])
+        self.assertEqual(client.calls, [4, 2, 2] * 2)
 
     def test_manual_edit_export_does_not_modify_original(self):
         from shared.transcript import normalize

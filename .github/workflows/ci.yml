@@ -47,7 +47,10 @@ jobs:
 
       - name: 新版功能与安全回归
         working-directory: buketang
-        run: python tests/test_update.py
+        run: |
+          python tests/test_update.py
+          python tests/test_summary.py
+          python tests/test_example.py
 
       - name: 单一材料、练习记录与备份保护
         working-directory: buketang

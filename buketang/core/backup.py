@@ -3,9 +3,31 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import tempfile
 from pathlib import Path
 
 from .note_visuals import normalize_visuals
+
+
+def install_example(source: Path, destination: Path) -> bool:
+    """Seed a fresh example edition without ever merging into existing data."""
+    if destination.exists() or not (source / "manifest.json").is_file():
+        return False
+    if source.is_symlink() or any(p.is_symlink() for p in source.rglob("*")):
+        raise ValueError("示例目录不能包含符号链接")
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        stage = Path(tmp) / "example"
+        stage.mkdir()
+        for name in ("manifest.json", "courses.json"):
+            shutil.copyfile(source / name, stage / name)
+        for name in ("courses", "lessons"):
+            shutil.copytree(source / name, stage / name)
+        prepare_restore(stage, destination)
+        if destination.exists():
+            return False
+        stage.rename(destination)
+    return True
 
 
 def validate_review(progress: dict) -> None:

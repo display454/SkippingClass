@@ -20,8 +20,14 @@ from pathlib import Path
 
 from flask import Flask, jsonify, request, send_file, send_from_directory
 
-from core import config, courses as course_store, summarize
-from core.backup import prepare_restore
+from core import config
+from core.backup import install_example, prepare_restore
+
+# Both stores load their indexes on import. Only seed a new, default data directory.
+if __name__ == "__main__" and not os.environ.get("BUKETANG_DATA_DIR"):
+    install_example(config.ROOT.parent / "example-os", config.ROOT / "data")
+
+from core import courses as course_store, summarize
 from core.store import STATUS_LABEL, store, RUNNING_STATUS
 from shared.version import __version__
 from shared.local_security import install as install_security

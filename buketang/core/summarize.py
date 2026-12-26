@@ -171,7 +171,7 @@ def render_summary_md(course: dict, lessons: list[dict], points: list[dict],
         lines += [f"## 二、贯穿整门课的主干（在 {need} 堂以上重复出现）", ""]
         for i, p in enumerate(spine, start=1):
             sources = "、".join(p["sources"][:5])
-            lines += [_md_point(p, i, hint=False)]
+            lines.extend(_md_point(p, i, hint=False))
             lines += [f"*出现于 {p['count']} 堂课：{sources}*", ""]
         lines.append("")
 
